@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sonde</title>
+    <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        font-size: 13px;
+        margin: 0;
+        color: #1a1a1a;
+        background: #fff;
+      }
+      h2 {
+        font-size: 14px;
+        margin: 14px 0 6px;
+      }
+      ol {
+        padding-left: 18px;
+        margin: 0;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+      li button {
+        margin-left: 4px;
+      }
+      button {
+        font: inherit;
+        padding: 3px 8px;
+        border: 1px solid #c3c3c3;
+        border-radius: 4px;
+        background: #f6f6f6;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #ececec;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      #journal {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11px;
+        white-space: pre-wrap;
+        word-break: break-all;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 6px;
+        height: 320px;
+        overflow-y: auto;
+        background: #fafafa;
+      }
+      #copie {
+        width: 100%;
+        height: 120px;
+        display: none;
+        font-size: 10px;
+      }
+      .etape-faite {
+        color: #2a7a2a;
+      }
+    </style>
+  </head>
+  <body>
+    <p>
+      Épingle ce panneau (icône punaise) pour qu'il reste ouvert : il n'écoute les événements que
+      tant qu'il est ouvert.
+    </p>
+
+    <h2>Étapes</h2>
+    <ol id="etapes">
+      <li>
+        Créer deux lignes de test
+        <button data-etape="1" data-action="creerLignes">Créer</button>
+      </li>
+      <li>Glisser un fichier image depuis le bureau dans la ligne A <button data-etape="2">Fait</button></li>
+      <li>
+        Glisser une image déjà sur le board (hors frame) dans la ligne A
+        <button data-etape="3">Fait</button>
+      </li>
+      <li>Déplacer une image à l'intérieur de la ligne A <button data-etape="4">Fait</button></li>
+      <li>Glisser une image de la ligne A vers la ligne B <button data-etape="5">Fait</button></li>
+      <li>Sortir une image de la ligne B vers le board vide <button data-etape="6">Fait</button></li>
+      <li>Tirer le bord droit de la ligne A pour l'élargir <button data-etape="7">Fait</button></li>
+      <li>
+        Écrire plusieurs lignes dans le texte de la ligne A, puis cliquer ailleurs
+        <button data-etape="8">Fait</button>
+      </li>
+      <li>
+        Glisser la ligne B pour la lâcher en partie sur la ligne A (regarde si elle s'emboîte dedans)
+        <button data-etape="9">Fait</button>
+      </li>
+      <li>
+        Sélectionner une image, puis
+        <button data-etape="10" data-action="deplacerSelection">l'app la déplace</button>
+        puis Ctrl+Z (regarde si l'image revient)
+      </li>
+      <li>
+        Sélectionner la ligne A (la frame), puis
+        <button data-etape="11" data-action="elargirFrame">l'app élargit la frame</button>
+        (regarde si les images restent en place)
+      </li>
+      <li>
+        Sélectionner une image et la frame A, puis
+        <button data-etape="12" data-action="marquerSelection">poser des métadonnées</button>
+      </li>
+      <li>Copier-coller la ligne A (Ctrl+C, Ctrl+V) <button data-etape="13">Fait</button></li>
+    </ol>
+
+    <h2>Journal</h2>
+    <div class="actions">
+      <button id="lireSelection">Lire la sélection</button>
+      <button id="copierJournal">Copier le journal</button>
+      <button id="viderJournal">Vider</button>
+    </div>
+    <textarea id="copie" readonly></textarea>
+    <div id="journal"></div>
+
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>

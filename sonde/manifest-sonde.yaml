@@ -1,0 +1,8 @@
+# Manifeste de l'app sonde, à coller dans « Edit in Manifest » sur la page
+# de l'app dans les réglages Miro (Settings > Your apps).
+appName: Moodboard rangé (sonde)
+sdkVersion: SDK_V2
+sdkUri: http://localhost:3000/sonde/index.html
+scopes:
+  - boards:read
+  - boards:write
