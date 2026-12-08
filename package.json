@@ -1,0 +1,11 @@
+{
+  "name": "moodboard-range",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "App Miro qui range automatiquement des moodboards en lignes de catégories",
+  "scripts": {
+    "test": "node --test tests/",
+    "serveur": "node outils/serveur-local.mjs"
+  }
+}
