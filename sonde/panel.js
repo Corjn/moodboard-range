@@ -21,6 +21,8 @@ function writeToJournal(text) {
   lineElement.textContent = line;
   journalElement.appendChild(lineElement);
   journalElement.scrollTop = journalElement.scrollHeight;
+  // Copie vers le serveur local (fichier journal-sonde.log), sans bloquer.
+  fetch('/journal', { method: 'POST', body: line, keepalive: true }).catch(() => {});
 }
 
 function shortId(id) {

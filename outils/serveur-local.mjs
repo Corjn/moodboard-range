@@ -2,7 +2,7 @@
 // Lancer depuis le dossier du projet : npm run serveur
 // Puis l'app est servie sur http://localhost:3000/
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { appendFile, readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +22,26 @@ const contentTypes = {
   '.md': 'text/plain; charset=utf-8',
 };
 
+// Le panneau de la sonde envoie chaque ligne de son journal ici, pour qu'on
+// puisse la lire sans copier-coller (fichier journal-sonde.log à la racine).
+const journalFile = join(projectFolder, 'journal-sonde.log');
+
+function receiveJournalLine(request, response) {
+  let body = '';
+  request.on('data', (chunk) => {
+    body += chunk;
+  });
+  request.on('end', async () => {
+    await appendFile(journalFile, body.replace(/\r?\n?$/, '\n'));
+    response.writeHead(204, { 'Access-Control-Allow-Origin': '*' }).end();
+  });
+}
+
 const server = createServer(async (request, response) => {
+  if (request.method === 'POST' && request.url === '/journal') {
+    receiveJournalLine(request, response);
+    return;
+  }
   const requestedPath = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
   let filePath = normalize(join(projectFolder, requestedPath));
 
