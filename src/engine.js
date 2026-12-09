@@ -19,6 +19,9 @@ import {
   needsUpdate,
   alignedRowWidth,
   roundPosition,
+  imageBlockHeightFor,
+  estimateRequiredColumnWidth,
+  moodboardColumnWidth,
 } from './layout.js';
 import * as storage from './storage.js';
 import { spendCredits, COST_IMAGE, COST_ITEM, COST_GET } from './rate-limiter.js';
@@ -73,6 +76,7 @@ const state = {
   frameGeometry: new Map(), // frameId -> { centerX, centerY, width, height }
   containerToMoodboard: new Map(), // id du cadre général -> moodboardId
   moodboardsToUpgrade: new Set(), // moodboards à ranger une fois au démarrage
+  moodboardsWithNewColumn: new Set(), // moodboards dont la colonne titre a changé de largeur
   selfCreatedIds: new Set(), // éléments créés par l'app (à ignorer dans items:create)
   previousSelection: [], // éléments sélectionnés juste avant
   lastRowCheck: new Map(), // frameId -> heure de la dernière vérification
@@ -267,6 +271,10 @@ function rememberFrame(frame) {
 // rect : position de la ligne sur le board (absoluteRect).
 async function createRowText(frame, record, role, content, rect) {
   const settings = mergeSettings(record.settings);
+  const columnWidth = moodboardColumnWidth(
+    settings.titleColumnWidth,
+    record.rows.map((candidate) => candidate.requiredColumnWidth),
+  );
   const isTitle = role === 'title';
   const text = await miro.board.createText({
     content: isTitle ? titleHtml(content) : descriptionHtml(content),
@@ -276,9 +284,9 @@ async function createRowText(frame, record, role, content, rect) {
       fontSize: isTitle ? settings.titleFontSize : settings.descriptionFontSize,
       textAlign: 'left',
     },
-    x: rect.left + settings.framePadding + settings.titleColumnWidth / 2,
+    x: rect.left + settings.framePadding + columnWidth / 2,
     y: rect.top + settings.framePadding + (isTitle ? 40 : 120),
-    width: settings.titleColumnWidth,
+    width: columnWidth,
   });
   state.selfCreatedIds.add(text.id);
   await spendCredits(COST_ITEM);
@@ -369,16 +377,6 @@ async function arrangeRow(frameId, options = {}) {
     row.descriptionId = null;
     await storage.saveMoodboard(record);
   }
-  for (const text of [title, description]) {
-    if (text && Math.abs(text.width - settings.titleColumnWidth) >= 0.5) {
-      text.width = settings.titleColumnWidth;
-      await syncItem(text, COST_ITEM);
-    }
-  }
-  // Relecture des textes pour avoir leur hauteur à jour.
-  title = (await getItemOrNull(title.id)) || title;
-  if (description) description = (await getItemOrNull(description.id)) || description;
-
   const images = children.filter((child) => child.type === 'image');
   const imagesById = new Map(images.map((image) => [image.id, image]));
   const inserts = (options.inserts || []).filter((insert) => imagesById.has(insert.imageId));
@@ -389,29 +387,100 @@ async function arrangeRow(frameId, options = {}) {
     const image = imagesById.get(imageId);
     return { id: imageId, aspectRatio: image.width / image.height };
   };
-
   const rowWidth = options.newWidth ?? widthBeforeRepair;
-  const layoutInput = {
+  const settingsWithColumn = (width) => ({ ...settings, titleColumnWidth: width });
+  const textBlockHeight = () =>
+    title.height + (description ? settings.titleDescriptionGap + description.height : 0);
+
+  // Donne aux textes la largeur demandée (Miro la réduit aussi quand on
+  // modifie un texte) puis relit leur hauteur, que seul Miro sait calculer.
+  async function measureTextsAt(width) {
+    for (const text of [title, description]) {
+      if (text && Math.abs(text.width - width) >= 0.5) {
+        text.width = width;
+        await syncItem(text, COST_ITEM);
+      }
+    }
+    title = (await getItemOrNull(title.id)) || title;
+    if (description) description = (await getItemOrNull(description.id)) || description;
+    return textBlockHeight();
+  }
+
+  // Largeur de colonne commune au moodboard : la plus grande dont une ligne
+  // a besoin (voir moodboardColumnWidth dans layout.js).
+  let columnWidth = moodboardColumnWidth(
+    settings.titleColumnWidth,
+    record.rows.map((candidate) => candidate.requiredColumnWidth),
+  );
+  let measuredTextHeight = await measureTextsAt(columnWidth);
+
+  // Ordre actuel des images qui ne bougent pas, lu sur le board, puis
+  // insertion des images lâchées à l'endroit du dépôt.
+  const layoutInputAt = (width) => ({
     rowWidth,
     titleHeight: title.height,
     descriptionHeight: description ? description.height : 0,
-    settings,
-  };
-
-  // Ordre actuel des images qui ne bougent pas, lu sur le board.
+    settings: settingsWithColumn(width),
+  });
   let order = readingOrder(
     images
       .filter((image) => !movingIds.has(image.id))
       .map((image) => ({ id: image.id, centerX: image.x, centerY: image.y, height: image.height })),
   );
   for (const insert of inserts) {
-    const layoutWithoutIt = computeRowLayout({ ...layoutInput, images: order.map(toLayoutImage) });
+    const layoutWithoutIt = computeRowLayout({ ...layoutInputAt(columnWidth), images: order.map(toLayoutImage) });
     const insertionIndex = findInsertionIndex(layoutWithoutIt, insert.dropPoint);
     order = insertAt(order, insert.imageId, insertionIndex);
   }
   order = [...order, ...appended];
+  const layoutImages = order.map(toLayoutImage);
 
-  const layout = computeRowLayout({ ...layoutInput, images: order.map(toLayoutImage) });
+  // Le bloc titre + description ne doit pas dépasser la hauteur des images :
+  // sinon on élargit la colonne de cette ligne (estimation, puis
+  // vérification sur le board).
+  const fitsAt = (width, textHeight) =>
+    textHeight <= imageBlockHeightFor({ images: layoutImages, rowWidth, settings: settingsWithColumn(width) }) + 0.5;
+  const maximumColumnWidth = Math.max(settings.titleColumnWidth, Math.floor(rowWidth / 2));
+  let requiredWidth = estimateRequiredColumnWidth({
+    images: layoutImages,
+    rowWidth,
+    settings,
+    measuredTextHeight,
+    measuredAtWidth: columnWidth,
+  });
+  if (!fitsAt(columnWidth, measuredTextHeight)) {
+    let candidate = Math.min(maximumColumnWidth, Math.max(requiredWidth, columnWidth + 10));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const heightAtCandidate = await measureTextsAt(candidate);
+      if (fitsAt(candidate, heightAtCandidate) || candidate >= maximumColumnWidth) break;
+      const nextEstimate = estimateRequiredColumnWidth({
+        images: layoutImages,
+        rowWidth,
+        settings,
+        measuredTextHeight: heightAtCandidate,
+        measuredAtWidth: candidate,
+      });
+      candidate = Math.min(maximumColumnWidth, Math.max(nextEstimate, candidate + 20));
+    }
+    requiredWidth = candidate;
+  }
+  if (row.requiredColumnWidth !== requiredWidth) {
+    row.requiredColumnWidth = requiredWidth;
+    await storage.saveMoodboard(record);
+  }
+  const newColumnWidth = moodboardColumnWidth(
+    settings.titleColumnWidth,
+    record.rows.map((candidate) => candidate.requiredColumnWidth),
+  );
+  if (newColumnWidth !== columnWidth) {
+    // Toutes les lignes du moodboard devront suivre la nouvelle largeur.
+    state.moodboardsWithNewColumn.add(record.id);
+    debugLog(`colonne titre : ${columnWidth} -> ${newColumnWidth}`);
+    columnWidth = newColumnWidth;
+  }
+  measuredTextHeight = await measureTextsAt(columnWidth);
+
+  const layout = computeRowLayout({ ...layoutInputAt(columnWidth), images: layoutImages });
 
   // On garde la liste des images de la ligne dans l'enregistrement du
   // moodboard (pour retrouver une image détachée même après un rechargement).
@@ -1046,11 +1115,29 @@ async function processPendingEvents() {
     if (!record || !record.autoArrange) continue;
     await arrangeRow(frameId, work);
   }
+  await followNewColumnWidths(new Set(rowWork.keys()));
   for (const moodboardId of moodboardsToRestack) {
     const record = state.moodboards.get(moodboardId);
     if (record && record.autoArrange) await restackMoodboard(record);
   }
   if (rowWork.size > 0 || moodboardsToRestack.size > 0) notifyStateChanged();
+}
+
+// Quand la colonne titre d'un moodboard change de largeur, toutes ses
+// lignes la suivent (pour que les images partent toutes du même bord).
+async function followNewColumnWidths(alreadyArranged = new Set()) {
+  for (let pass = 0; pass < 2 && state.moodboardsWithNewColumn.size > 0; pass += 1) {
+    const moodboardIds = [...state.moodboardsWithNewColumn];
+    state.moodboardsWithNewColumn.clear();
+    for (const moodboardId of moodboardIds) {
+      const record = state.moodboards.get(moodboardId);
+      if (!record) continue;
+      for (const row of record.rows) {
+        if (pass === 0 && alreadyArranged.has(row.frameId)) continue;
+        await arrangeRow(row.frameId);
+      }
+    }
+  }
 }
 
 async function clearCopiedMetadata(item) {
@@ -1277,6 +1364,7 @@ const commands = {
   async arrangeAll({ moodboardId, newWidth }) {
     const record = state.moodboards.get(moodboardId);
     for (const row of record.rows) await arrangeRow(row.frameId, newWidth ? { newWidth } : {});
+    await followNewColumnWidths();
     await restackMoodboard(record);
     notifyStateChanged();
     return {};

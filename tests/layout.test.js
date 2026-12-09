@@ -14,6 +14,9 @@ import {
   alignedRowWidth,
   getMinimumRowWidth,
   mergeSettings,
+  imageBlockHeightFor,
+  estimateRequiredColumnWidth,
+  moodboardColumnWidth,
 } from '../src/layout.js';
 
 // Réglages simples pour pouvoir calculer les résultats de tête.
@@ -346,5 +349,64 @@ describe('ne modifier que ce qui change', () => {
 
   test('une valeur inconnue déclenche une mise à jour', () => {
     assert.equal(needsUpdate({ centerX: 10 }, { centerY: 5 }), true);
+  });
+});
+
+describe('largeur de la colonne titre', () => {
+  test("hauteur du bloc d'images : une sous-ligne, deux sous-lignes, ligne vide", () => {
+    assert.equal(imageBlockHeightFor({ images: makeImages([1]), rowWidth: 760, settings: testSettings }), 100);
+    assert.equal(imageBlockHeightFor({ images: makeImages([1, 1, 1, 1, 1, 1]), rowWidth: 760, settings: testSettings }), 210);
+    assert.equal(imageBlockHeightFor({ images: [], rowWidth: 760, settings: testSettings }), 100);
+  });
+
+  test('un texte qui tient déjà garde la largeur du réglage', () => {
+    const width = estimateRequiredColumnWidth({
+      images: makeImages([1]),
+      rowWidth: 1200,
+      settings: testSettings,
+      measuredTextHeight: 80,
+      measuredAtWidth: 200,
+    });
+    assert.equal(width, 200);
+  });
+
+  test('un texte deux fois trop haut double la largeur de la colonne', () => {
+    // 200 de haut à 200 de large : il faut 400 de large pour tenir dans 100.
+    const width = estimateRequiredColumnWidth({
+      images: makeImages([1]),
+      rowWidth: 1200,
+      settings: testSettings,
+      measuredTextHeight: 200,
+      measuredAtWidth: 200,
+    });
+    assert.equal(width, 400);
+  });
+
+  test('élargir la colonne fait passer des images à la ligne, ce qui aide le texte', () => {
+    // 8 images carrées : une sous-ligne à 200 de colonne, deux à partir de 290.
+    const width = estimateRequiredColumnWidth({
+      images: makeImages([1, 1, 1, 1, 1, 1, 1, 1]),
+      rowWidth: 1200,
+      settings: testSettings,
+      measuredTextHeight: 300,
+      measuredAtWidth: 200,
+    });
+    assert.equal(width, 290);
+  });
+
+  test('la colonne ne dépasse jamais la moitié de la ligne', () => {
+    const width = estimateRequiredColumnWidth({
+      images: makeImages([1]),
+      rowWidth: 1200,
+      settings: testSettings,
+      measuredTextHeight: 5000,
+      measuredAtWidth: 200,
+    });
+    assert.equal(width, 600);
+  });
+
+  test("la plus grande largeur demandée l'emporte pour tout le moodboard", () => {
+    assert.equal(moodboardColumnWidth(360, [360, 480, undefined, 420]), 480);
+    assert.equal(moodboardColumnWidth(360, []), 360);
   });
 });

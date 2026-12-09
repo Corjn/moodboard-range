@@ -351,6 +351,52 @@ export function detectWholeMoodboardMove(previousFrames, currentFrames, toleranc
   return { moved: true, deltaX, deltaY };
 }
 
+// Hauteur du bloc d'images d'une ligne, pour une largeur de colonne titre
+// donnée (dans settings.titleColumnWidth). Une ligne vide compte pour une
+// hauteur d'image.
+export function imageBlockHeightFor({ images, rowWidth, settings: partialSettings }) {
+  const settings = mergeSettings(partialSettings);
+  const finalRowWidth = Math.max(rowWidth, getMinimumRowWidth(settings));
+  const zone = getImageZone(finalRowWidth, settings);
+  const lines = computeImageLines(images, zone.width, settings);
+  return lines.length > 0 ? getImageBlockHeight(lines) : settings.imageHeight;
+}
+
+// Largeur de colonne titre nécessaire pour que le bloc titre + description
+// ne dépasse pas la hauteur des images de la ligne.
+// Miro calcule seul la hauteur d'un texte : on part d'une mesure faite sur
+// le board (measuredTextHeight à la largeur measuredAtWidth) et on suppose
+// qu'un texte qui s'enroule voit sa hauteur varier comme l'inverse de sa
+// largeur. Le moteur vérifie ensuite sur le board et corrige si besoin.
+// On cherche la plus petite largeur, au moins celle du réglage, au plus la
+// moitié de la ligne. Élargir la colonne rétrécit la zone d'images, ce qui
+// peut faire passer des images à la ligne et donc aider le texte à tenir.
+export function estimateRequiredColumnWidth({
+  images,
+  rowWidth,
+  settings: partialSettings,
+  measuredTextHeight,
+  measuredAtWidth,
+  step = 10,
+}) {
+  const settings = mergeSettings(partialSettings);
+  const minimumWidth = settings.titleColumnWidth;
+  const maximumWidth = Math.max(minimumWidth, Math.floor(rowWidth / 2));
+  for (let width = minimumWidth; width <= maximumWidth; width += step) {
+    const estimatedTextHeight = (measuredTextHeight * measuredAtWidth) / width;
+    const imagesHeight = imageBlockHeightFor({ images, rowWidth, settings: { ...settings, titleColumnWidth: width } });
+    if (estimatedTextHeight <= imagesHeight + 0.5) return width;
+  }
+  return maximumWidth;
+}
+
+// Largeur de colonne commune au moodboard : la plus grande de celles dont
+// les lignes ont besoin, et jamais moins que le réglage, pour que les images
+// de toutes les lignes partent du même bord.
+export function moodboardColumnWidth(settingWidth, requiredWidths) {
+  return Math.max(settingWidth, ...requiredWidths.filter((width) => Number.isFinite(width)));
+}
+
 // Largeur commune pour « aligner toutes les largeurs » : celle de la plus large.
 export function alignedRowWidth(rows) {
   if (rows.length === 0) return 0;
