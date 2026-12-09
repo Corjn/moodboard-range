@@ -1,6 +1,6 @@
 # Moodboard rangé
 
-App Miro qui range toute seule des moodboards organisés en lignes de catégories. Chaque catégorie est une frame Miro, avec à gauche le titre en gros et une description dessous (des textes Miro normaux, qu'on modifie directement sur le board), et à droite les images, toutes à la même hauteur, qui se suivent de gauche à droite et passent à la ligne quand elles dépassent la largeur de la frame. Les catégories sont empilées avec un espace constant, et quand l'une grandit ou rétrécit celles du dessous se décalent.
+App Miro qui range toute seule des moodboards organisés en lignes de catégories. Chaque moodboard est un cadre général (une frame Miro grise qui porte son nom), et chaque catégorie est une frame blanche à l'intérieur, avec à gauche le titre en gros et une description dessous (des textes Miro normaux, qu'on modifie directement sur le board), et à droite les images, toutes à la même hauteur, qui se suivent de gauche à droite et passent à la ligne quand elles dépassent la largeur de la frame. Les catégories sont empilées avec un espace constant, et quand l'une grandit ou rétrécit celles du dessous se décalent.
 
 ## ce qu'on peut faire sur le board
 
@@ -12,9 +12,9 @@ sortir une image : la glisser hors du moodboard, elle redevient une image libre 
 
 élargir ou rétrécir une catégorie : tirer le bord droit de sa frame, les images se réorganisent (plus ou moins d'images par sous-ligne).
 
-réordonner les catégories : glisser une frame (par son étiquette, au-dessus du coin gauche) au-dessus ou en dessous d'une autre, ou utiliser les flèches du panneau.
+réordonner les catégories : glisser une catégorie (en l'attrapant par un bord vide) au-dessus ou en dessous d'une autre, ou utiliser les flèches du panneau.
 
-déplacer tout le moodboard : sélectionner toutes ses frames et les déplacer ensemble, le moodboard reste rangé à son nouvel endroit.
+déplacer tout le moodboard : glisser le cadre général par son nom (l'étiquette au-dessus de son coin gauche), tout suit.
 
 écrire : modifier le titre ou la description comme n'importe quel texte Miro, la catégorie s'ajuste quand on clique ailleurs (Miro ne prévient pas l'app pendant la frappe).
 
@@ -61,6 +61,10 @@ Les événements n'arrivent qu'à l'onglet où l'on agit : si deux personnes tra
 Une frame lâchée presque entièrement sur une autre est emboîtée dedans par Miro, l'app la ressort aussitôt, mais on voit le mouvement.
 
 Les frames n'acceptent pas de métadonnées dans Miro : une catégorie est reconnue grâce à la liste enregistrée par l'app sur le board et au texte titre qu'elle contient. Si on copie-colle une catégorie, la copie devient une frame normale que l'app ne range pas.
+
+Supprimer le cadre général supprime tout son contenu (c'est le fonctionnement normal des frames dans Miro), Ctrl+Z le rétablit.
+
+Il arrive que Miro mette longtemps à répondre à l'app (une fois, une lecture du stockage n'a plus jamais répondu). Chaque appel au stockage est donc limité à 10 secondes, et l'app reprend au prochain geste.
 
 ## comment c'est fait
 

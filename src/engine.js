@@ -72,6 +72,7 @@ const state = {
   imagePlacement: new Map(), // imageId -> { centerX, centerY, width } posée par l'app
   frameGeometry: new Map(), // frameId -> { centerX, centerY, width, height }
   containerToMoodboard: new Map(), // id du cadre général -> moodboardId
+  moodboardsToUpgrade: new Set(), // moodboards à ranger une fois au démarrage
   selfCreatedIds: new Set(), // éléments créés par l'app (à ignorer dans items:create)
   previousSelection: [], // éléments sélectionnés juste avant
   lastRowCheck: new Map(), // frameId -> heure de la dernière vérification
@@ -226,6 +227,9 @@ export async function loadState() {
     const rowCountBefore = record.rows.length;
     record.rows = record.rows.filter((row) => existingFrameIds.has(row.frameId));
     for (const row of record.rows) registerRow(record.id, row);
+    // Moodboard d'une version précédente (frames de catégorie titrées) : on
+    // le range une fois pour le mettre à niveau.
+    if (frames.some((frame) => frame.title)) state.moodboardsToUpgrade.add(record.id);
     for (const frame of frames) {
       rememberFrame(frame);
       // Images enregistrées pour cette ligne : si l'une n'est plus dans la
@@ -1060,6 +1064,14 @@ async function clearCopiedMetadata(item) {
   } catch {
     // élément sans métadonnées possibles : rien à faire
   }
+}
+
+export async function upgradeOldMoodboards() {
+  for (const moodboardId of state.moodboardsToUpgrade) {
+    debugLog('mise à niveau du moodboard', moodboardId);
+    await executeCommand('arrangeAll', { moodboardId }).catch((error) => debugLog('mise à niveau en échec', error.message));
+  }
+  state.moodboardsToUpgrade.clear();
 }
 
 export function startListening() {

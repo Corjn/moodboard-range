@@ -38,6 +38,12 @@ miro.board.ui.on('icon:click', async () => {
   await miro.board.ui.openPanel({ url: new URL('panel.html', location.href).href });
 });
 
-await engine.loadState();
+engine.debugLog('headless démarre');
+try {
+  await engine.loadState();
+} catch (error) {
+  engine.debugLog('chargement en échec', error.message, error.stack || '');
+}
 engine.startListening();
 engine.debugLog('headless prêt');
+await engine.upgradeOldMoodboards();
