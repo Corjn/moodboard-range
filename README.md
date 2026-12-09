@@ -16,7 +16,7 @@ réordonner les catégories : glisser une catégorie (en l'attrapant par un bord
 
 déplacer tout le moodboard : glisser le cadre général par son nom (l'étiquette au-dessus de son coin gauche), tout suit.
 
-écrire : modifier le titre ou la description comme n'importe quel texte Miro, la catégorie s'ajuste quand on clique ailleurs (Miro ne prévient pas l'app pendant la frappe).
+écrire : modifier le titre ou la description comme n'importe quel texte Miro, la catégorie s'ajuste quand on clique ailleurs (Miro ne prévient pas l'app pendant la frappe). Le bloc titre + description ne dépasse jamais la hauteur des images : s'il est trop long, la colonne de texte s'élargit (au plus la moitié de la catégorie), et toutes les catégories du moodboard prennent la même largeur de colonne, la plus grande, pour que les images partent toutes du même bord. Le réglage « Largeur colonne titre » est la largeur minimum.
 
 ## le panneau
 
