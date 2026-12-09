@@ -2,17 +2,13 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <title>Sonde Moodboard rangé</title>
-    <!-- SDK Miro v2 -->
-    <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
-  </head>
-  <body>
-    <!-- Partie headless de la sonde : elle ne fait qu'ouvrir le panneau quand
-         on clique sur l'icône de l'app. Tout le reste est dans panel.js. -->
+    <title>Redirection</title>
+    <!-- L'app de développement déclarée dans Miro pointe encore vers
+         /sonde/index.html : on la renvoie vers la vraie app. La sonde reste
+         disponible à part (sonde/panel.html) pour le débogage. -->
     <script>
-      miro.board.ui.on('icon:click', async () => {
-        await miro.board.ui.openPanel({ url: 'panel.html' });
-      });
+      location.replace('../index.html' + location.search + location.hash);
     </script>
-  </body>
+  </head>
+  <body></body>
 </html>

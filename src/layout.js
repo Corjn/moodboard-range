@@ -12,14 +12,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // réglables dans le panneau
   imageHeight: 240, // hauteur commune des images d'une ligne
   imageGap: 16, // espace entre deux images, horizontalement et verticalement
-  rowGap: 48, // espace vertical entre deux lignes (deux frames)
+  rowGap: 96, // espace vertical entre deux lignes (deux frames)
   titleColumnWidth: 360, // largeur de la colonne titre + description
   titleFontSize: 48, // taille du titre de catégorie
   // fixes pour l'instant
-  descriptionFontSize: 18,
-  framePadding: 32, // marge intérieure de la frame, sur les quatre côtés
-  columnGap: 40, // espace entre la colonne titre et la zone d'images
-  titleDescriptionGap: 12, // espace entre le titre et la description
+  descriptionFontSize: 22,
+  framePadding: 40, // marge intérieure de la frame, sur les quatre côtés
+  columnGap: 48, // espace entre la colonne titre et la zone d'images
+  titleDescriptionGap: 16, // espace entre le titre et la description
   defaultRowWidth: 1800, // largeur d'une nouvelle ligne
 });
 

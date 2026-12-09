@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Moodboard rangé</title>
+    <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+    <link rel="stylesheet" href="styles/panel.css" />
+  </head>
+  <body>
+    <header class="entete">
+      <h1>Moodboard rangé</h1>
+      <p class="sous-titre">Mise en page automatique par catégories</p>
+    </header>
+
+    <section class="choix">
+      <div class="ligne-choix">
+        <select id="choixMoodboard" aria-label="Moodboard"></select>
+        <button id="boutonNouveau" class="bouton secondaire" title="Créer un nouveau moodboard">+ Nouveau</button>
+      </div>
+      <form id="formNouveau" class="form-nouveau" hidden>
+        <input id="nomNouveau" type="text" placeholder="Nom du moodboard" maxlength="80" />
+        <button type="submit" class="bouton principal">Créer</button>
+      </form>
+    </section>
+
+    <section id="vide" class="vide" hidden>
+      <p>Aucun moodboard sur ce board pour l'instant.</p>
+      <p class="discret">Crée-en un avec « + Nouveau ». Chaque catégorie devient une ligne : titre et description à gauche, images rangées à droite.</p>
+    </section>
+
+    <main id="detail" hidden>
+      <div class="carte">
+        <input id="nomMoodboard" class="nom-moodboard" type="text" maxlength="80" aria-label="Nom du moodboard" />
+        <label class="interrupteur">
+          <input id="rangementAuto" type="checkbox" />
+          <span class="glissiere"></span>
+          <span>Rangement auto</span>
+        </label>
+        <div class="actions">
+          <button id="boutonAjouter" class="bouton principal large">+ Ajouter une catégorie</button>
+          <button id="boutonRanger" class="bouton secondaire">Tout ranger</button>
+          <button id="boutonAligner" class="bouton secondaire">Aligner les largeurs</button>
+          <button id="boutonVoir" class="bouton secondaire">Voir</button>
+        </div>
+      </div>
+
+      <h2>Catégories</h2>
+      <ol id="listeCategories" class="liste-categories"></ol>
+
+      <details class="carte repliable">
+        <summary>Ajouter des images par adresse web</summary>
+        <label class="champ">
+          <span>Catégorie</span>
+          <select id="categorieImages"></select>
+        </label>
+        <label class="champ">
+          <span>Adresses des images (une par ligne)</span>
+          <textarea id="adressesImages" rows="4" placeholder="https://…/image.jpg"></textarea>
+        </label>
+        <button id="boutonImages" class="bouton secondaire">Ajouter les images</button>
+      </details>
+
+      <details class="carte repliable">
+        <summary>Réglages du moodboard</summary>
+        <form id="formReglages" class="reglages">
+          <label class="champ"><span>Hauteur des images</span><input name="imageHeight" type="number" min="40" max="2000" step="10" /></label>
+          <label class="champ"><span>Espace entre images</span><input name="imageGap" type="number" min="0" max="400" step="2" /></label>
+          <label class="champ"><span>Espace entre lignes</span><input name="rowGap" type="number" min="0" max="1000" step="4" /></label>
+          <label class="champ"><span>Largeur colonne titre</span><input name="titleColumnWidth" type="number" min="100" max="2000" step="10" /></label>
+          <label class="champ"><span>Taille du titre</span><input name="titleFontSize" type="number" min="8" max="400" step="2" /></label>
+          <button type="submit" class="bouton secondaire">Appliquer</button>
+        </form>
+      </details>
+    </main>
+
+    <footer id="statut" class="statut" role="status"></footer>
+
+    <script type="module" src="src/panel.js"></script>
+  </body>
+</html>
