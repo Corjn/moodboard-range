@@ -302,13 +302,18 @@ function rememberFrame(frame) {
 
 // Crée le texte titre ou description d'une ligne s'il manque.
 // rect : position de la ligne sur le board (absoluteRect).
-async function createRowText(frame, record, role, content, rect) {
+// top : bord haut voulu pour le texte, sur le board (par défaut, en haut
+// de la ligne). Miro refuse un enfant qui dépasse de sa frame : on place
+// donc le texte d'après sa vraie hauteur, et on agrandit la ligne si le
+// texte ne tient pas (le rangement la remet ensuite à la bonne taille).
+async function createRowText(frame, record, role, content, rect, top = null) {
   const settings = scaledSettings(record.settings);
   const columnWidth = moodboardColumnWidth(
     settings.titleColumnWidth,
     record.rows.map((candidate) => candidate.requiredColumnWidth),
   );
   const isTitle = role === 'title';
+  const wantedTop = top ?? rect.top + settings.framePadding;
   const text = await withSdkTimeout(miro.board.createText({
     content: isTitle ? titleHtml(content) : descriptionHtml(content),
     style: {
@@ -318,14 +323,39 @@ async function createRowText(frame, record, role, content, rect) {
       textAlign: 'left',
     },
     x: rect.left + settings.framePadding + columnWidth / 2,
-    y: rect.top + settings.framePadding + (isTitle ? 40 : 120),
+    y: wantedTop + settings.titleFontSize,
     width: columnWidth,
   }), 'create');
   state.selfCreatedIds.add(text.id);
-  await spendCredits(COST_ITEM);
-  await withSdkTimeout(frame.add(text), 'add');
+  try {
+    text.y = wantedTop + text.height / 2;
+    await syncItem(text, COST_ITEM);
+    const neededHeight = wantedTop + text.height + settings.framePadding - rect.top;
+    if (neededHeight > frame.height) {
+      frame.height = Math.ceil(neededHeight);
+      frame.y = rect.top + frame.height / 2;
+      await syncItem(frame, COST_ITEM);
+      rect.height = frame.height;
+    }
+    await spendCredits(COST_ITEM);
+    await withSdkTimeout(frame.add(text), 'add');
+  } catch (error) {
+    await removeQuietly(text);
+    throw error;
+  }
   await setManagedMetadata(text, { moodboardId: record.id, rowId: frame.id, role });
   return getItemOrNull(text.id);
+}
+
+// Supprime un élément créé par l'app quand une création échoue à mi-chemin,
+// pour ne pas laisser de morceaux sur le board.
+async function removeQuietly(item) {
+  try {
+    await spendCredits(COST_ITEM);
+    await withSdkTimeout(miro.board.remove(item), 'remove');
+  } catch (error) {
+    debugLog('suppression impossible', item.id, error.message);
+  }
 }
 
 // Range une ligne : textes à gauche, images à droite, frame à la bonne taille.
@@ -1369,9 +1399,10 @@ async function applyNewScale(record, ratio, { resizeRows }) {
 
 async function createRow(record, name, description) {
   const settings = scaledSettings(record.settings);
+  const padding = settings.containerPadding;
   const container = await ensureContainer(record);
   let width = settings.defaultRowWidth;
-  let relativeTop = CONTAINER_PADDING;
+  let relativeTop = padding;
   if (record.rows.length > 0) {
     const frames = await getRowFrames(record);
     if (frames.length > 0) {
@@ -1379,25 +1410,41 @@ async function createRow(record, name, description) {
       relativeTop = Math.max(...frames.map((frame) => frameTop(frame) + frame.height)) + settings.rowGap;
     }
   }
-  const height = 400;
-  // Le cadre général doit pouvoir accueillir la nouvelle ligne.
-  await growContainerToFit(container, CONTAINER_PADDING + width, relativeTop + height);
-  const absoluteLeft = frameLeft(container) + CONTAINER_PADDING;
+  // Hauteur de départ : celle d'une ligne d'images à cette échelle. Elle
+  // grandit si les textes ne tiennent pas, et le rangement l'ajuste ensuite.
+  const startHeight = settings.imageHeight + settings.framePadding * 2;
+  const absoluteLeft = frameLeft(container) + padding;
   const absoluteTop = frameTop(container) + relativeTop;
   const frame = await withSdkTimeout(miro.board.createFrame({
     title: '',
     style: { fillColor: FRAME_FILL_COLOR },
     x: absoluteLeft + width / 2,
-    y: absoluteTop + height / 2,
+    y: absoluteTop + startHeight / 2,
     width,
-    height,
+    height: startHeight,
   }), 'create');
   state.selfCreatedIds.add(frame.id);
-  const rect = { left: absoluteLeft, top: absoluteTop, width, height };
-  const title = await createRowText(frame, record, 'title', name, rect);
-  const descriptionText = description ? await createRowText(frame, record, 'description', description, rect) : null;
-  await spendCredits(COST_ITEM);
-  await withSdkTimeout(container.add(frame), 'add');
+  let title = null;
+  let descriptionText = null;
+  try {
+    const rect = { left: absoluteLeft, top: absoluteTop, width, height: startHeight };
+    title = await createRowText(frame, record, 'title', name, rect);
+    if (description) {
+      const descriptionTop = absoluteTop + (title.y + title.height / 2) + settings.titleDescriptionGap;
+      descriptionText = await createRowText(frame, record, 'description', description, rect, descriptionTop);
+    }
+    // Le cadre général doit pouvoir accueillir la nouvelle ligne, avec sa
+    // hauteur réelle.
+    await growContainerToFit(container, padding + width, relativeTop + frame.height);
+    await spendCredits(COST_ITEM);
+    await withSdkTimeout(container.add(frame), 'add');
+  } catch (error) {
+    debugLog('création de catégorie ratée', error.message);
+    if (title) await removeQuietly(title);
+    if (descriptionText) await removeQuietly(descriptionText);
+    await removeQuietly(frame);
+    throw error;
+  }
   const row = { frameId: frame.id, titleId: title.id, descriptionId: descriptionText ? descriptionText.id : null };
   record.rows.push(row);
   registerRow(record.id, row);
