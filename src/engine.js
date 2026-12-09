@@ -506,6 +506,16 @@ async function arrangeRow(frameId, options = {}) {
       candidate = Math.min(maximumColumnWidth, Math.max(nextEstimate, candidate + 20));
     }
     requiredWidth = candidate;
+  } else if (Number.isFinite(row.requiredColumnWidth) && requiredWidth < row.requiredColumnWidth) {
+    // Le texte tient à la largeur actuelle et l'estimation dit qu'il
+    // tiendrait plus étroit. L'estimation est approximative : si on la
+    // croit sans vérifier, la colonne rétrécit, le texte ne tient plus, la
+    // colonne s'élargit, et ainsi de suite à chaque rangement (constaté).
+    // On mesure donc avant de baisser l'exigence de la ligne.
+    const heightAtEstimate = await measureTextsAt(requiredWidth);
+    if (!fitsAt(requiredWidth, heightAtEstimate)) {
+      requiredWidth = Math.min(row.requiredColumnWidth, columnWidth);
+    }
   }
   if (row.requiredColumnWidth !== requiredWidth) {
     row.requiredColumnWidth = requiredWidth;
