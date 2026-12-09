@@ -1,0 +1,8 @@
+# Manifeste de l'app, à coller dans « Edit in Manifest » sur la page de
+# l'app dans Miro. Remplacer <compte> par le nom du compte GitHub.
+appName: Moodboard rangé
+sdkVersion: SDK_V2
+sdkUri: https://<compte>.github.io/moodboard-range/index.html
+scopes:
+  - boards:read
+  - boards:write
