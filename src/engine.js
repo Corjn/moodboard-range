@@ -78,6 +78,7 @@ const state = {
   imageToFrame: new Map(), // imageId -> frameId (appartenance connue)
   imagePlacement: new Map(), // imageId -> { centerX, centerY, width } posée par l'app
   frameGeometry: new Map(), // frameId -> { centerX, centerY, width, height }
+  containerOrigin: new Map(), // containerId -> { left, top } coin haut-gauche sur le board
   containerToMoodboard: new Map(), // id du cadre général -> moodboardId
   moodboardsToUpgrade: new Set(), // moodboards à ranger une fois au démarrage
   moodboardsWithNewColumn: new Set(), // moodboards dont la colonne titre a changé de largeur
@@ -753,12 +754,44 @@ async function resizeFrameSafely(frameId, target, knownFrame = null, childBounds
 // d'une ligne sur le board, quand on en a besoin (créer un texte, poser une
 // image libérée...).
 async function getContainer(record) {
-  return record.containerId ? getItemOrNull(record.containerId) : null;
+  const container = record.containerId ? await getItemOrNull(record.containerId) : null;
+  if (container) await rememberContainerOrigin(container);
+  return container;
+}
+
+// Coin haut-gauche du cadre général sur le board. Quand le cadre est
+// lui-même rangé dans une autre frame (une section du board, par exemple),
+// Miro donne sa position relative à cette frame : il faut remonter les
+// frames parentes pour avoir la vraie position sur le board.
+async function rememberContainerOrigin(container) {
+  let left = frameLeft(container);
+  let top = frameTop(container);
+  let parentId = container.parentId;
+  for (let depth = 0; parentId && depth < 10; depth += 1) {
+    const parent = await getItemOrNull(parentId);
+    if (!parent) break;
+    left += frameLeft(parent);
+    top += frameTop(parent);
+    parentId = parent.parentId;
+  }
+  const origin = { left, top };
+  state.containerOrigin.set(container.id, origin);
+  return origin;
+}
+
+function containerLeft(container) {
+  const origin = state.containerOrigin.get(container.id);
+  return origin ? origin.left : frameLeft(container);
+}
+
+function containerTop(container) {
+  const origin = state.containerOrigin.get(container.id);
+  return origin ? origin.top : frameTop(container);
 }
 
 function absoluteRect(frame, container) {
-  const offsetLeft = container && frame.parentId === container.id ? frameLeft(container) : 0;
-  const offsetTop = container && frame.parentId === container.id ? frameTop(container) : 0;
+  const offsetLeft = container && frame.parentId === container.id ? containerLeft(container) : 0;
+  const offsetTop = container && frame.parentId === container.id ? containerTop(container) : 0;
   return {
     left: offsetLeft + frameLeft(frame),
     top: offsetTop + frameTop(frame),
@@ -852,16 +885,16 @@ async function putRowBackInContainer(frame, container) {
       await withSdkTimeout(parent.remove(current), 'remove');
       current = (await getItemOrNull(current.id)) || current;
       if (current.parentId === container.id) {
-        return { frame: current, droppedCenterY: absoluteCenterY - frameTop(container) };
+        return { frame: current, droppedCenterY: absoluteCenterY - containerTop(container) };
       }
     }
   }
   // Ligne posée hors du cadre : on la ramène dedans, en bas.
-  const droppedCenterY = current.y - frameTop(container);
+  const droppedCenterY = current.y - containerTop(container);
   const relativeTop = Math.max(CONTAINER_PADDING, container.height - CONTAINER_PADDING);
   await growContainerToFit(container, CONTAINER_PADDING + current.width, relativeTop + current.height);
-  current.x = frameLeft(container) + CONTAINER_PADDING + current.width / 2;
-  current.y = frameTop(container) + relativeTop + current.height / 2;
+  current.x = containerLeft(container) + CONTAINER_PADDING + current.width / 2;
+  current.y = containerTop(container) + relativeTop + current.height / 2;
   await syncItem(current, COST_ITEM);
   try {
     await spendCredits(COST_ITEM);
@@ -969,8 +1002,10 @@ async function findContainerAt(boardX, boardY) {
   for (const record of state.moodboards.values()) {
     const container = await getContainer(record);
     if (!container) continue;
-    const insideX = Math.abs(boardX - container.x) <= container.width / 2;
-    const insideY = Math.abs(boardY - container.y) <= container.height / 2;
+    const left = containerLeft(container);
+    const top = containerTop(container);
+    const insideX = boardX >= left && boardX <= left + container.width;
+    const insideY = boardY >= top && boardY <= top + container.height;
     if (insideX && insideY) return container.id;
   }
   return null;
@@ -984,9 +1019,10 @@ async function moveImageIntoNearestRow(image, parentContainerId, freeContainerId
   if (!record || record.rows.length === 0) return null;
   const container = await getItemOrNull(containerId);
   if (!container) return null;
+  await rememberContainerOrigin(container);
   // Position de l'image dans le cadre général.
-  const relativeX = parentContainerId ? image.x : image.x - frameLeft(container);
-  const relativeY = parentContainerId ? image.y : image.y - frameTop(container);
+  const relativeX = parentContainerId ? image.x : image.x - containerLeft(container);
+  const relativeY = parentContainerId ? image.y : image.y - containerTop(container);
   const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
   let nearest = null;
   for (const frame of frames) {
@@ -1413,8 +1449,8 @@ async function createRow(record, name, description) {
   // Hauteur de départ : celle d'une ligne d'images à cette échelle. Elle
   // grandit si les textes ne tiennent pas, et le rangement l'ajuste ensuite.
   const startHeight = settings.imageHeight + settings.framePadding * 2;
-  const absoluteLeft = frameLeft(container) + padding;
-  const absoluteTop = frameTop(container) + relativeTop;
+  const absoluteLeft = containerLeft(container) + padding;
+  const absoluteTop = containerTop(container) + relativeTop;
   const frame = await withSdkTimeout(miro.board.createFrame({
     title: '',
     style: { fillColor: FRAME_FILL_COLOR },
@@ -1545,7 +1581,7 @@ const commands = {
       const settings = scaledSettings(record.settings);
       const container = await getContainer(record);
       const rect = absoluteRect(frame, container);
-      const moodboardRight = container ? frameLeft(container) + container.width : rect.left + rect.width;
+      const moodboardRight = container ? containerLeft(container) + container.width : rect.left + rect.width;
       await spendCredits(COST_GET);
       const children = await withSdkTimeout(frame.getChildren(), 'getChildren');
       const ownTextIds = new Set([row.titleId, row.descriptionId]);
