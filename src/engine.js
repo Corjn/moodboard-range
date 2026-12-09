@@ -1449,6 +1449,10 @@ async function createRow(record, name, description) {
   // Hauteur de départ : celle d'une ligne d'images à cette échelle. Elle
   // grandit si les textes ne tiennent pas, et le rangement l'ajuste ensuite.
   const startHeight = settings.imageHeight + settings.framePadding * 2;
+  // Le cadre général est agrandi avant de créer la ligne (comme avant la
+  // réécriture, quand ça marchait) : Miro vérifie que la ligne est dedans
+  // au moment où on l'y range.
+  await growContainerToFit(container, padding + width, relativeTop + startHeight);
   const absoluteLeft = containerLeft(container) + padding;
   const absoluteTop = containerTop(container) + relativeTop;
   const frame = await withSdkTimeout(miro.board.createFrame({
@@ -1462,24 +1466,32 @@ async function createRow(record, name, description) {
   state.selfCreatedIds.add(frame.id);
   let title = null;
   let descriptionText = null;
+  let step = 'titre';
   try {
     const rect = { left: absoluteLeft, top: absoluteTop, width, height: startHeight };
     title = await createRowText(frame, record, 'title', name, rect);
     if (description) {
+      step = 'description';
       const descriptionTop = absoluteTop + (title.y + title.height / 2) + settings.titleDescriptionGap;
       descriptionText = await createRowText(frame, record, 'description', description, rect, descriptionTop);
     }
-    // Le cadre général doit pouvoir accueillir la nouvelle ligne, avec sa
-    // hauteur réelle.
-    await growContainerToFit(container, padding + width, relativeTop + frame.height);
-    await spendCredits(COST_ITEM);
-    await withSdkTimeout(container.add(frame), 'add');
+    step = 'ligne dans le cadre';
+    if (frame.height > startHeight + 0.5) {
+      await growContainerToFit(container, padding + width, relativeTop + frame.height);
+    }
+    await addRowToContainer(frame, container);
   } catch (error) {
-    debugLog('création de catégorie ratée', error.message);
+    const current = await getItemOrNull(container.id);
+    const where = current
+      ? ` (ligne ${Math.round(frame.x)},${Math.round(frame.y)} ${Math.round(frame.width)}x${Math.round(frame.height)},` +
+        ` cadre ${Math.round(current.x)},${Math.round(current.y)} ${Math.round(current.width)}x${Math.round(current.height)}` +
+        `${current.parentId ? ' dans ' + current.parentId : ''})`
+      : '';
+    debugLog('création de catégorie ratée', step, error.message, where);
     if (title) await removeQuietly(title);
     if (descriptionText) await removeQuietly(descriptionText);
     await removeQuietly(frame);
-    throw error;
+    throw new Error(`${step} : ${error.message}${where}`);
   }
   const row = { frameId: frame.id, titleId: title.id, descriptionId: descriptionText ? descriptionText.id : null };
   record.rows.push(row);
@@ -1488,6 +1500,30 @@ async function createRow(record, name, description) {
   await saveRecord(record);
   await arrangeRow(frame.id);
   return frame;
+}
+
+// Range une nouvelle ligne dans le cadre général. Miro peut refuser si la
+// nouvelle taille du cadre n'est pas encore prise en compte : on réessaie
+// deux fois, en relisant le cadre et en remettant la ligne bien dedans.
+async function addRowToContainer(frame, container) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await spendCredits(COST_ITEM);
+      await withSdkTimeout(container.add(frame), 'add');
+      return;
+    } catch (error) {
+      lastError = error;
+      debugLog('ligne refusée par le cadre, essai', attempt + 1, error.message);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const fresh = await getItemOrNull(container.id);
+      if (fresh) {
+        await rememberContainerOrigin(fresh);
+        container = fresh;
+      }
+    }
+  }
+  throw lastError;
 }
 
 // Crée un moodboard vide (son cadre général) près du point voulu.
