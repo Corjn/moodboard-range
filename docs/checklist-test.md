@@ -27,7 +27,8 @@
 - [x] « Aligner les largeurs » : toutes les catégories prennent la largeur de la plus large.
 - [x] flèche ↑ d'une catégorie : elle monte d'un cran, les frames se réempilent.
 - [x] glisser une frame par son étiquette tout en haut du moodboard (même en la lâchant sur une autre frame) : elle passe en premier, rien ne reste emboîté.
-- [ ] sélectionner toutes les frames du moodboard et les déplacer ensemble : le moodboard reste rangé à son nouvel endroit, rien ne revient en arrière.
+- [x] glisser le cadre général par son nom : tout le moodboard suit, les catégories restent rangées (vérifié le 2026-12-09).
+- [x] les frames de catégorie n'ont pas de titre au-dessus, seul le cadre général affiche le nom du moodboard.
 - [x] supprimer une catégorie qui contient une image (croix puis « Supprimer ? ») : la frame et ses textes disparaissent, l'image est posée à droite du moodboard, à sa taille.
 - [ ] copier-coller une catégorie (Ctrl+C, Ctrl+V) : la copie apparaît, l'app ne la range pas et ne la confond pas avec l'originale.
 
