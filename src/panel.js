@@ -303,7 +303,7 @@ elements.boutonImages.addEventListener('click', async () => {
 });
 
 document.getElementById('boutonConvertir').addEventListener('click', async () => {
-  const result = await act('Conversion en cours (une image après l'autre)…', 'convertSelectedFrame', {});
+  const result = await act("Conversion en cours (une image après l'autre)…", 'convertSelectedFrame', {});
   if (result) {
     selectedMoodboardId = result.moodboardId;
     showStatus(`Converti : ${result.categories} catégorie(s), ${result.images} image(s)`);
