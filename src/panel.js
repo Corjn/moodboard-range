@@ -318,6 +318,7 @@ miro.board.ui.on('selection:update', (event) => {
   for (const item of event.items) {
     for (const moodboard of moodboards) {
       const frameIds = new Set(moodboard.rows.map((row) => row.frameId));
+      if (moodboard.containerId) frameIds.add(moodboard.containerId);
       if (frameIds.has(item.id) || frameIds.has(item.parentId)) {
         if (moodboard.id !== selectedMoodboardId) {
           selectedMoodboardId = moodboard.id;
