@@ -1280,10 +1280,10 @@ async function createRow(record, name, description) {
   state.selfCreatedIds.add(frame.id);
   const rect = { left: absoluteLeft, top: absoluteTop, width, height };
   const title = await createRowText(frame, record, 'title', name, rect);
-  const descriptionText = await createRowText(frame, record, 'description', description, rect);
+  const descriptionText = description ? await createRowText(frame, record, 'description', description, rect) : null;
   await spendCredits(COST_ITEM);
   await container.add(frame);
-  const row = { frameId: frame.id, titleId: title.id, descriptionId: descriptionText.id };
+  const row = { frameId: frame.id, titleId: title.id, descriptionId: descriptionText ? descriptionText.id : null };
   record.rows.push(row);
   registerRow(record.id, row);
   rememberFrame((await getItemOrNull(frame.id)) || frame);
@@ -1292,44 +1292,135 @@ async function createRow(record, name, description) {
   return frame;
 }
 
+// Crée un moodboard vide (son cadre général) près du point voulu.
+async function createEmptyMoodboard(name, wantedCenter) {
+  const containerWidth = DEFAULT_SETTINGS.defaultRowWidth + CONTAINER_PADDING * 2;
+  const containerHeight = 520;
+  const emptySpace = await miro.board.findEmptySpace({
+    x: wantedCenter.x,
+    y: wantedCenter.y,
+    width: containerWidth,
+    height: 1200,
+    offset: 200,
+  });
+  const record = {
+    id: storage.makeId('mb'),
+    name: name || 'Moodboard',
+    settings: userSettingsOf(DEFAULT_SETTINGS),
+    autoArrange: true,
+    rows: [],
+  };
+  const container = await miro.board.createFrame({
+    title: record.name,
+    style: { fillColor: CONTAINER_FILL_COLOR },
+    x: emptySpace.x,
+    y: emptySpace.y - emptySpace.height / 2 + containerHeight / 2,
+    width: containerWidth,
+    height: containerHeight,
+  });
+  state.selfCreatedIds.add(container.id);
+  record.containerId = container.id;
+  state.containerToMoodboard.set(container.id, record.id);
+  state.moodboards.set(record.id, record);
+  await saveRecord(record);
+  return record;
+}
+
 const commands = {
   async createMoodboard({ name }) {
-    const settings = userSettingsOf(DEFAULT_SETTINGS);
     const viewport = await miro.board.viewport.get();
     const wantedCenter = { x: viewport.x + viewport.width / 2, y: viewport.y + viewport.height / 2 };
-    const containerWidth = DEFAULT_SETTINGS.defaultRowWidth + CONTAINER_PADDING * 2;
-    const containerHeight = 520;
-    const emptySpace = await miro.board.findEmptySpace({
-      x: wantedCenter.x,
-      y: wantedCenter.y,
-      width: containerWidth,
-      height: 1200,
-      offset: 200,
-    });
-    const record = {
-      id: storage.makeId('mb'),
-      name: name || 'Moodboard',
-      settings,
-      autoArrange: true,
-      rows: [],
-    };
-    const container = await miro.board.createFrame({
-      title: record.name,
-      style: { fillColor: CONTAINER_FILL_COLOR },
-      x: emptySpace.x,
-      y: emptySpace.y - emptySpace.height / 2 + containerHeight / 2,
-      width: containerWidth,
-      height: containerHeight,
-    });
-    state.selfCreatedIds.add(container.id);
-    record.containerId = container.id;
-    state.containerToMoodboard.set(container.id, record.id);
-    state.moodboards.set(record.id, record);
+    const record = await createEmptyMoodboard(name, wantedCenter);
     await createRow(record, 'Nouvelle catégorie', 'Description de la catégorie');
     await restackMoodboard(record);
     const finalContainer = await getContainer(record);
     if (finalContainer) await miro.board.viewport.zoomTo(finalContainer);
     return { moodboardId: record.id };
+  },
+
+  // Transforme une frame existante (un moodboard fait à la main) en
+  // moodboard de l'app. Chaque texte suivi d'images devient une catégorie,
+  // et ces images y sont rangées dans l'ordre de lecture. Les textes qui ne
+  // sont suivis d'aucune image (grand titre, intro) et les liens sont
+  // ignorés. Les images sont déplacées, rien n'est supprimé : l'ancienne
+  // frame garde ses textes.
+  async convertSelectedFrame() {
+    const selection = await miro.board.getSelection();
+    const source = selection.find(
+      (item) =>
+        item.type === 'frame' && !state.frameToMoodboard.has(item.id) && !state.containerToMoodboard.has(item.id),
+    );
+    if (!source) throw new Error("Sélectionne d'abord une frame (pas un moodboard de l'app)");
+    await spendCredits(COST_GET);
+    const children = await source.getChildren();
+    const images = children.filter((child) => child.type === 'image');
+    if (images.length === 0) throw new Error("Cette frame ne contient pas d'images");
+    const isLink = (text) => /<a[\s>]/i.test(text.content || '') || /https?:\/\//.test(plainText(text.content));
+    const texts = children
+      .filter((child) => child.type === 'text' && plainText(child.content) && !isLink(child))
+      .sort((first, second) => first.y - second.y);
+
+    // Un texte est un titre de catégorie si des images commencent sous lui
+    // avant le texte suivant.
+    const top = (item) => item.y - item.height / 2;
+    const categories = [];
+    texts.forEach((text, index) => {
+      const nextTop = index + 1 < texts.length ? top(texts[index + 1]) : Infinity;
+      const imagesBelow = images.filter((image) => top(image) >= top(text) && top(image) < nextTop);
+      if (imagesBelow.length > 0) categories.push({ name: plainText(text.content), images: imagesBelow });
+    });
+    const classified = new Set(categories.flatMap((category) => category.images.map((image) => image.id)));
+    const leftovers = images.filter((image) => !classified.has(image.id));
+    if (categories.length === 0) categories.push({ name: source.title || 'Images', images: [] });
+    categories[0].images.push(...leftovers);
+
+    // Le nouveau moodboard se place à droite de l'ancienne frame.
+    const record = await createEmptyMoodboard(source.title || 'Moodboard', {
+      x: source.x + source.width / 2 + DEFAULT_SETTINGS.defaultRowWidth / 2 + 400,
+      y: source.y,
+    });
+    let moved = 0;
+    for (const category of categories) {
+      const rowFrame = await createRow(record, category.name, null);
+      const container = await getContainer(record);
+      const row = await getItemOrNull(rowFrame.id);
+      const rect = absoluteRect(row, container);
+      const ordered = readingOrder(
+        category.images.map((image) => ({ id: image.id, centerX: image.x, centerY: image.y, height: image.height })),
+      );
+      const imagesById = new Map(category.images.map((image) => [image.id, image]));
+      const addedIds = [];
+      for (const imageId of ordered) {
+        try {
+          await spendCredits(COST_ITEM);
+          await source.remove(imagesById.get(imageId));
+          const image = await getItemOrNull(imageId);
+          if (!image) continue;
+          // On la pose au milieu de la catégorie (assez petite pour y tenir),
+          // le rangement la mettra ensuite à sa place.
+          const scale = Math.min(1, (row.width * 0.4) / image.width, (row.height * 0.6) / image.height);
+          if (scale < 1) image.width = Math.round(image.width * scale);
+          image.x = Math.round(rect.left + row.width / 2);
+          image.y = Math.round(rect.top + row.height / 2);
+          await syncItem(image, COST_IMAGE);
+          await spendCredits(COST_ITEM);
+          await row.add(image);
+          addedIds.push(imageId);
+          moved += 1;
+        } catch (error) {
+          debugLog('image non convertie', imageId, error.message);
+        }
+      }
+      await arrangeRow(rowFrame.id, { append: addedIds });
+      await followNewColumnWidths();
+      await restackMoodboard(record);
+    }
+    await followNewColumnWidths();
+    await restackMoodboard(record);
+    const finalContainer = await getContainer(record);
+    if (finalContainer) await miro.board.viewport.zoomTo(finalContainer);
+    debugLog(`conversion : ${categories.length} catégorie(s), ${moved} image(s)`);
+    return { moodboardId: record.id, categories: categories.length, images: moved };
   },
 
   async addCategory({ moodboardId }) {
