@@ -63,11 +63,13 @@
       <details class="carte repliable">
         <summary>Réglages du moodboard</summary>
         <form id="formReglages" class="reglages">
+          <label class="champ"><span>Échelle (%)</span><input name="scalePercent" type="number" min="10" max="1000" step="10" /></label>
           <label class="champ"><span>Hauteur des images</span><input name="imageHeight" type="number" min="40" max="2000" step="10" /></label>
           <label class="champ"><span>Espace entre images</span><input name="imageGap" type="number" min="0" max="400" step="2" /></label>
           <label class="champ"><span>Espace entre lignes</span><input name="rowGap" type="number" min="0" max="1000" step="4" /></label>
           <label class="champ"><span>Largeur colonne titre</span><input name="titleColumnWidth" type="number" min="100" max="2000" step="10" /></label>
           <label class="champ"><span>Taille du titre</span><input name="titleFontSize" type="number" min="8" max="400" step="2" /></label>
+          <p class="discret">Les tailles ci-dessus sont celles à 100 %, l'échelle les multiplie toutes (200 = deux fois plus grand). Un scale fait avec Miro sur tout le moodboard change aussi cette échelle.</p>
           <button type="submit" class="bouton secondaire">Appliquer</button>
         </form>
       </details>

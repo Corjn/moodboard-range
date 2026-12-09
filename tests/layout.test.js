@@ -17,6 +17,9 @@ import {
   imageBlockHeightFor,
   estimateRequiredColumnWidth,
   moodboardColumnWidth,
+  scaledSettings,
+  safeScalePercent,
+  uniformScaleRatio,
 } from '../src/layout.js';
 
 // Réglages simples pour pouvoir calculer les résultats de tête.
@@ -408,5 +411,44 @@ describe('largeur de la colonne titre', () => {
   test("la plus grande largeur demandée l'emporte pour tout le moodboard", () => {
     assert.equal(moodboardColumnWidth(360, [360, 480, undefined, 420]), 480);
     assert.equal(moodboardColumnWidth(360, []), 360);
+  });
+});
+
+describe('échelle du moodboard', () => {
+  test("à 100 %, les réglages ne changent pas", () => {
+    const settings = scaledSettings({ imageHeight: 240 });
+    assert.equal(settings.imageHeight, 240);
+    assert.equal(settings.containerPadding, 60);
+  });
+
+  test('à 200 %, toutes les tailles doublent', () => {
+    const settings = scaledSettings({ imageHeight: 240, titleFontSize: 48, scalePercent: 200 });
+    assert.equal(settings.imageHeight, 480);
+    assert.equal(settings.titleFontSize, 96);
+    assert.equal(settings.descriptionFontSize, 44);
+    assert.equal(settings.columnGap, 96);
+    assert.equal(settings.containerPadding, 120);
+    assert.equal(settings.scalePercent, 200);
+  });
+
+  test('une échelle absurde est ramenée à une valeur raisonnable', () => {
+    assert.equal(safeScalePercent(undefined), 100);
+    assert.equal(safeScalePercent(2), 10);
+    assert.equal(safeScalePercent(5000), 1000);
+    assert.equal(safeScalePercent(149.6), 150);
+  });
+
+  test("largeur et hauteur multipliées par le même facteur : c'est un scale", () => {
+    const ratio = uniformScaleRatio({ width: 1800, height: 400 }, { width: 3600, height: 800 });
+    assert.equal(ratio, 2);
+  });
+
+  test("largeur seule changée : c'est un redimensionnement, pas un scale", () => {
+    assert.equal(uniformScaleRatio({ width: 1800, height: 400 }, { width: 2400, height: 400 }), null);
+  });
+
+  test('aucun changement notable : pas de scale', () => {
+    assert.equal(uniformScaleRatio({ width: 1800, height: 400 }, { width: 1810, height: 402 }), null);
+    assert.equal(uniformScaleRatio(undefined, { width: 10, height: 10 }), null);
   });
 });

@@ -15,13 +15,59 @@ export const DEFAULT_SETTINGS = Object.freeze({
   rowGap: 96, // espace vertical entre deux lignes (deux frames)
   titleColumnWidth: 360, // largeur de la colonne titre + description
   titleFontSize: 48, // taille du titre de catégorie
+  scalePercent: 100, // échelle de tout le moodboard (200 = tout deux fois plus grand)
   // fixes pour l'instant
   descriptionFontSize: 22,
   framePadding: 40, // marge intérieure de la frame, sur les quatre côtés
   columnGap: 48, // espace entre la colonne titre et la zone d'images
   titleDescriptionGap: 16, // espace entre le titre et la description
   defaultRowWidth: 1800, // largeur d'une nouvelle ligne
+  containerPadding: 60, // marge intérieure du cadre général
 });
+
+// Tailles qui suivent l'échelle du moodboard.
+const SCALED_KEYS = [
+  'imageHeight',
+  'imageGap',
+  'rowGap',
+  'titleColumnWidth',
+  'titleFontSize',
+  'descriptionFontSize',
+  'framePadding',
+  'columnGap',
+  'titleDescriptionGap',
+  'defaultRowWidth',
+  'containerPadding',
+];
+
+// Réglages réellement appliqués sur le board : ceux du moodboard, multipliés
+// par son échelle (scalePercent). Les réglages enregistrés, eux, restent à
+// l'échelle 100 %, c'est ce que le panneau affiche.
+export function scaledSettings(partialSettings = {}) {
+  const settings = mergeSettings(partialSettings);
+  const factor = safeScalePercent(settings.scalePercent) / 100;
+  const scaled = { ...settings };
+  for (const key of SCALED_KEYS) scaled[key] = Math.max(1, Math.round(settings[key] * factor));
+  return scaled;
+}
+
+// Échelle en pourcentage, bornée à des valeurs raisonnables.
+export function safeScalePercent(scalePercent) {
+  if (!Number.isFinite(scalePercent)) return 100;
+  return Math.min(1000, Math.max(10, Math.round(scalePercent)));
+}
+
+// Un redimensionnement de frame est-il un « scale » (largeur et hauteur
+// multipliées par le même facteur) ? Rend le facteur, ou null si c'est un
+// simple redimensionnement (ou pas de changement notable).
+export function uniformScaleRatio(before, after, tolerance = 0.02) {
+  if (!before || !after || before.width <= 0 || before.height <= 0) return null;
+  const widthRatio = after.width / before.width;
+  const heightRatio = after.height / before.height;
+  if (Math.abs(widthRatio - 1) < 0.03) return null;
+  if (Math.abs(widthRatio - heightRatio) > tolerance * widthRatio) return null;
+  return (widthRatio + heightRatio) / 2;
+}
 
 // Arrondi au centième, pour éviter les 120.00000000001 qui feraient croire
 // qu'un élément a bougé alors qu'il est à sa place.

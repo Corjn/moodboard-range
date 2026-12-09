@@ -22,6 +22,9 @@ import {
   imageBlockHeightFor,
   estimateRequiredColumnWidth,
   moodboardColumnWidth,
+  scaledSettings,
+  safeScalePercent,
+  uniformScaleRatio,
 } from './layout.js';
 import * as storage from './storage.js';
 import { spendCredits, creditsSpentLastMinute, COST_IMAGE, COST_ITEM, COST_GET } from './rate-limiter.js';
@@ -31,7 +34,7 @@ export const METADATA_KEY = 'moodboardRange';
 // Les seuls réglages enregistrés dans un moodboard (ceux du panneau). Les
 // autres (marges, taille de la description...) viennent de DEFAULT_SETTINGS,
 // pour que les améliorations s'appliquent aussi aux moodboards existants.
-const USER_SETTING_KEYS = ['imageHeight', 'imageGap', 'rowGap', 'titleColumnWidth', 'titleFontSize'];
+const USER_SETTING_KEYS = ['imageHeight', 'imageGap', 'rowGap', 'titleColumnWidth', 'titleFontSize', 'scalePercent'];
 function userSettingsOf(settings) {
   const userSettings = {};
   for (const key of USER_SETTING_KEYS) {
@@ -300,7 +303,7 @@ function rememberFrame(frame) {
 // Crée le texte titre ou description d'une ligne s'il manque.
 // rect : position de la ligne sur le board (absoluteRect).
 async function createRowText(frame, record, role, content, rect) {
-  const settings = mergeSettings(record.settings);
+  const settings = scaledSettings(record.settings);
   const columnWidth = moodboardColumnWidth(
     settings.titleColumnWidth,
     record.rows.map((candidate) => candidate.requiredColumnWidth),
@@ -335,7 +338,7 @@ async function createRowText(frame, record, role, content, rect) {
 async function arrangeRow(frameId, options = {}) {
   const { record, row } = findRow(frameId);
   if (!record || !row) return null;
-  const settings = mergeSettings(record.settings);
+  const settings = scaledSettings(record.settings);
 
   const frame = await getItemOrNull(frameId);
   if (!frame) {
@@ -769,7 +772,7 @@ async function ensureContainer(record) {
     }
     frames.push(frame);
   }
-  const settings = mergeSettings(record.settings);
+  const settings = scaledSettings(record.settings);
   const anchor = record.anchor || { left: 0, top: 0 };
   const left = frames.length > 0 ? Math.min(...frames.map(frameLeft)) - CONTAINER_PADDING : anchor.left;
   const top = frames.length > 0 ? Math.min(...frames.map(frameTop)) - CONTAINER_PADDING : anchor.top;
@@ -863,20 +866,21 @@ async function getRowFrames(record, droppedCenterY = null, knownContainer = null
 // Empile les lignes dans le cadre général, dans l'ordre enregistré, puis
 // ajuste le cadre à son contenu.
 async function restackMoodboard(record) {
-  const settings = mergeSettings(record.settings);
+  const settings = scaledSettings(record.settings);
+  const padding = settings.containerPadding;
   let container = await ensureContainer(record);
   const frames = await getRowFrames(record, null, container);
   const framesById = new Map(frames.map((frame) => [frame.id, frame]));
   const orderedFrames = record.rows.map((row) => framesById.get(row.frameId)).filter(Boolean);
   const placedRows = stackRows({
     rows: orderedFrames.map((frame) => ({ id: frame.id, width: frame.width, height: frame.height })),
-    anchor: { left: CONTAINER_PADDING, top: CONTAINER_PADDING },
+    anchor: { left: padding, top: padding },
     rowGap: settings.rowGap,
   });
-  const contentRight = Math.max(CONTAINER_PADDING + 200, ...placedRows.map((row) => row.left + row.width));
+  const contentRight = Math.max(padding + 200, ...placedRows.map((row) => row.left + row.width));
   const contentBottom = placedRows.length > 0
     ? placedRows[placedRows.length - 1].top + placedRows[placedRows.length - 1].height
-    : CONTAINER_PADDING + 200;
+    : padding + 200;
   if (container) container = await growContainerToFit(container, contentRight, contentBottom);
 
   const moves = placedRows
@@ -895,14 +899,14 @@ async function restackMoodboard(record) {
     await resizeFrameSafely(
       container.id,
       {
-        width: contentRight + CONTAINER_PADDING,
-        height: contentBottom + CONTAINER_PADDING,
+        width: contentRight + padding,
+        height: contentBottom + padding,
         left: frameLeft(container),
         top: frameTop(container),
         title: record.name,
       },
       container,
-      { top: CONTAINER_PADDING, left: CONTAINER_PADDING, bottom: contentBottom, right: contentRight },
+      { top: padding, left: padding, bottom: contentBottom, right: contentRight },
     );
   }
 }
@@ -1063,6 +1067,36 @@ async function processPendingEvents() {
   }
   for (const item of latestItems.values()) if (item.type === 'frame' && createdIds.has(item.id)) createdFrameCount += 1;
 
+  // Scale fait avec Miro sur un moodboard entier (tout sélectionner, puis
+  // agrandir ou réduire) : les lignes ont leur largeur et leur hauteur
+  // multipliées par le même facteur. Au lieu de traiter chaque image comme
+  // déplacée (ce qui cassait tout), on en fait la nouvelle échelle du
+  // moodboard, comme si on l'avait changée dans le panneau.
+  const scaledMoodboards = new Map(); // moodboardId -> facteur
+  const ratiosByMoodboard = new Map();
+  for (const item of latestItems.values()) {
+    if (item.type !== 'frame' || !state.frameToMoodboard.has(item.id)) continue;
+    const ratio = uniformScaleRatio(state.frameGeometry.get(item.id), item);
+    if (ratio === null) continue;
+    const moodboardId = state.frameToMoodboard.get(item.id);
+    if (!ratiosByMoodboard.has(moodboardId)) ratiosByMoodboard.set(moodboardId, []);
+    ratiosByMoodboard.get(moodboardId).push(ratio);
+  }
+  for (const [moodboardId, ratios] of ratiosByMoodboard) {
+    const record = state.moodboards.get(moodboardId);
+    if (!record || !record.autoArrange) continue;
+    // Au moins la moitié des lignes : une seule ligne agrandie à la main
+    // n'est pas un changement d'échelle de tout le moodboard.
+    if (ratios.length < Math.max(1, Math.ceil(record.rows.length / 2))) continue;
+    ratios.sort((first, second) => first - second);
+    scaledMoodboards.set(moodboardId, ratios[Math.floor(ratios.length / 2)]);
+  }
+  const belongsToScaledMoodboard = (item) => {
+    if (scaledMoodboards.size === 0) return false;
+    const moodboardId = state.containerToMoodboard.get(item.id) || moodboardOfItem(item);
+    return Boolean(moodboardId) && scaledMoodboards.has(moodboardId);
+  };
+
   // Suppressions.
   for (const deletedId of deletedIds) {
     if (state.containerToMoodboard.has(deletedId)) {
@@ -1096,6 +1130,7 @@ async function processPendingEvents() {
   // Créations et modifications.
   for (const item of latestItems.values()) {
     if (deletedIds.has(item.id)) continue;
+    if (belongsToScaledMoodboard(item)) continue;
     const wasCreated = createdIds.has(item.id);
 
     if (item.type === 'image') {
@@ -1177,6 +1212,19 @@ async function processPendingEvents() {
     for (const frameId of touchedFrames) {
       workFor(frameId);
     }
+  }
+
+  // Moodboards passés à une nouvelle échelle par un scale Miro.
+  for (const [moodboardId, ratio] of scaledMoodboards) {
+    const record = state.moodboards.get(moodboardId);
+    const oldScale = safeScalePercent(mergeSettings(record.settings).scalePercent);
+    const newScale = safeScalePercent(oldScale * ratio);
+    record.settings = { ...record.settings, scalePercent: newScale };
+    await saveRecord(record);
+    for (const row of record.rows) rowWork.delete(row.frameId);
+    moodboardsMoved.delete(moodboardId);
+    debugLog(`scale Miro détecté sur ${record.name} : x${ratio.toFixed(2)}`);
+    await applyNewScale(record, newScale / oldScale, { resizeRows: false });
   }
 
   // Lignes déplacées à la main : nouvel ordre, d'après la hauteur où
@@ -1273,10 +1321,54 @@ export function startListening() {
   miro.board.ui.on('selection:update', (event) => queueEvent('selection', event.items));
 }
 
+// Tailles de texte : le titre suit le réglage, la description suit la
+// taille par défaut de l'app, les deux multipliées par l'échelle.
+async function applyFontSizes(record) {
+  const settings = scaledSettings(record.settings);
+  for (const row of record.rows) {
+    const texts = [
+      [row.titleId, settings.titleFontSize],
+      [row.descriptionId, settings.descriptionFontSize],
+    ];
+    for (const [textId, fontSize] of texts) {
+      const text = textId ? await getItemOrNull(textId) : null;
+      if (text && text.style.fontSize !== fontSize) {
+        text.style.fontSize = fontSize;
+        await syncItem(text, COST_ITEM);
+      }
+    }
+  }
+}
+
+// Nouvelle échelle du moodboard (ratio = nouvelle / ancienne). Les largeurs
+// de colonne mémorisées suivent ; les lignes aussi, sauf quand Miro les a
+// déjà agrandies lui-même (scale fait à la main sur le board).
+async function applyNewScale(record, ratio, { resizeRows }) {
+  for (const row of record.rows) {
+    if (Number.isFinite(row.requiredColumnWidth)) {
+      row.requiredColumnWidth = Math.round(row.requiredColumnWidth * ratio);
+    }
+  }
+  markDirty(record);
+  await applyFontSizes(record);
+  for (const row of record.rows) {
+    let newWidth;
+    if (resizeRows) {
+      const frame = await getItemOrNull(row.frameId);
+      if (frame) newWidth = Math.round(frame.width * ratio);
+    }
+    await arrangeRow(row.frameId, newWidth ? { newWidth } : {});
+  }
+  await followNewColumnWidths();
+  await restackMoodboard(record);
+  notifyStateChanged();
+  debugLog(`échelle du moodboard ${record.name} : ${record.settings.scalePercent} %`);
+}
+
 // --- Commandes (envoyées par le panneau) ------------------------------------------------
 
 async function createRow(record, name, description) {
-  const settings = mergeSettings(record.settings);
+  const settings = scaledSettings(record.settings);
   const container = await ensureContainer(record);
   let width = settings.defaultRowWidth;
   let relativeTop = CONTAINER_PADDING;
@@ -1403,7 +1495,7 @@ const commands = {
     const row = record.rows.find((candidate) => candidate.frameId === frameId);
     const frame = await getItemOrNull(frameId);
     if (frame) {
-      const settings = mergeSettings(record.settings);
+      const settings = scaledSettings(record.settings);
       const container = await getContainer(record);
       const rect = absoluteRect(frame, container);
       const moodboardRight = container ? frameLeft(container) + container.width : rect.left + rect.width;
@@ -1449,27 +1541,21 @@ const commands = {
 
   async updateSettings({ moodboardId, settings: newSettings, autoArrange }) {
     const record = state.moodboards.get(moodboardId);
-    if (newSettings) record.settings = userSettingsOf({ ...record.settings, ...newSettings });
+    const oldScale = safeScalePercent(mergeSettings(record.settings).scalePercent);
+    if (newSettings) {
+      record.settings = userSettingsOf({ ...record.settings, ...newSettings });
+      record.settings.scalePercent = safeScalePercent(mergeSettings(record.settings).scalePercent);
+    }
     if (typeof autoArrange === 'boolean') record.autoArrange = autoArrange;
     await saveRecord(record);
     if (newSettings) {
-      // Tailles de texte : le titre suit le réglage, la description suit la
-      // taille par défaut de l'app.
-      const settings = mergeSettings(record.settings);
-      for (const row of record.rows) {
-        const texts = [
-          [row.titleId, settings.titleFontSize],
-          [row.descriptionId, settings.descriptionFontSize],
-        ];
-        for (const [textId, fontSize] of texts) {
-          const text = textId ? await getItemOrNull(textId) : null;
-          if (text && text.style.fontSize !== fontSize) {
-            text.style.fontSize = fontSize;
-            await syncItem(text, COST_ITEM);
-          }
-        }
+      const newScale = record.settings.scalePercent;
+      if (newScale !== oldScale) {
+        await applyNewScale(record, newScale / oldScale, { resizeRows: true });
+      } else {
+        await applyFontSizes(record);
+        await commands.arrangeAll({ moodboardId });
       }
-      await commands.arrangeAll({ moodboardId });
     }
     return {};
   },
@@ -1492,7 +1578,7 @@ const commands = {
 
   async addImagesFromUrls({ moodboardId, frameId, urls }) {
     const record = state.moodboards.get(moodboardId);
-    const settings = mergeSettings(record.settings);
+    const settings = scaledSettings(record.settings);
     const frame = await getItemOrNull(frameId);
     if (!frame) throw new Error('Catégorie introuvable');
     const createdIds = [];

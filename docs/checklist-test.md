@@ -41,6 +41,8 @@
 
 - [x] changer « Espace entre lignes » et « Appliquer » : les catégories se réempilent avec le nouvel espace.
 - [ ] changer « Hauteur des images » : toutes les images de toutes les catégories prennent la nouvelle hauteur.
+- [ ] mettre l'échelle à 200 : tout le moodboard double (images, textes, marges, largeur des catégories), l'ordre des images ne change pas ; revenir à 100 le remet comme avant.
+- [ ] tout sélectionner (cadre général compris) et faire un scale Miro x2 : le moodboard reste rangé, et l'échelle du panneau passe à 200.
 - [ ] changer « Taille du titre » : tous les titres changent de taille.
 - [ ] couper « Rangement auto » puis déplacer une image : rien ne bouge ; le rallumer puis « Tout ranger » : tout se range.
 
