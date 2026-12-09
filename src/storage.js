@@ -50,9 +50,14 @@ export function makeId(prefix) {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }
 
+// Identifiants déjà présents dans la liste (évite de relire la liste à
+// chaque écriture d'un moodboard).
+const idsKnownInList = new Set();
+
 export async function loadAllMoodboards() {
   const collection = getCollection();
   const moodboardIds = (await collection.get(listKey)) || [];
+  for (const moodboardId of moodboardIds) idsKnownInList.add(moodboardId);
   const moodboards = [];
   for (const moodboardId of moodboardIds) {
     const record = await collection.get(keyOf(moodboardId));
@@ -64,10 +69,12 @@ export async function loadAllMoodboards() {
 export async function saveMoodboard(record) {
   const collection = getCollection();
   await collection.set(keyOf(record.id), record);
+  if (idsKnownInList.has(record.id)) return;
   const moodboardIds = (await collection.get(listKey)) || [];
   if (!moodboardIds.includes(record.id)) {
     await collection.set(listKey, [...moodboardIds, record.id]);
   }
+  idsKnownInList.add(record.id);
 }
 
 export async function deleteMoodboardRecord(moodboardId) {
@@ -78,4 +85,5 @@ export async function deleteMoodboardRecord(moodboardId) {
     listKey,
     moodboardIds.filter((id) => id !== moodboardId),
   );
+  idsKnownInList.delete(moodboardId);
 }

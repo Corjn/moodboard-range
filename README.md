@@ -52,9 +52,9 @@ La Dev team ne sert qu'aux tests (c'est écrit dans la doc Miro). Pour tes vrais
 
 L'événement Miro qui signale les déplacements et redimensionnements (`experimental:items:update`) est marqué expérimental dans la doc, c'est le cœur du rangement automatique, s'il change un jour il faudra adapter l'app (« Tout ranger » marchera toujours).
 
-Miro limite le nombre d'appels d'une app : déplacer une image coûte cher, on peut en déplacer environ 200 par minute et 2000 par heure. L'app ne bouge que ce qui doit bouger, et si la limite approche elle attend et affiche un message, un « Tout ranger » sur un très gros moodboard peut donc prendre une minute ou deux.
+Miro limite le nombre d'appels d'une app : déplacer une image coûte cher, on peut en déplacer environ 200 par minute et 2000 par heure. L'app ne bouge que ce qui doit bouger (au dp près), ne relit le board que quand c'est nécessaire, et n'écrit ses enregistrements qu'une fois par geste. Si la limite approche, elle attend et affiche un message : un changement qui déplace toutes les images d'un très gros moodboard (largeur de colonne, hauteur des images) peut prendre une minute ou deux.
 
-Le Ctrl+Z annule aussi les rangements de l'app, mais Miro ne la prévient pas. La catégorie est remise en ordre dès qu'on resélectionne un de ses éléments (ou avec « Tout ranger »).
+Le Ctrl+Z annule aussi les rangements de l'app, mais Miro ne la prévient pas : la catégorie est remise en ordre au prochain geste dans cette catégorie, ou avec « Tout ranger ».
 
 Les événements n'arrivent qu'à l'onglet où l'on agit : si deux personnes travaillent en même temps, chacune doit avoir lancé l'app pour que ses propres gestes soient rangés.
 

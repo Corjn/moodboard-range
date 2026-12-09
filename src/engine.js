@@ -24,7 +24,7 @@ import {
   moodboardColumnWidth,
 } from './layout.js';
 import * as storage from './storage.js';
-import { spendCredits, COST_IMAGE, COST_ITEM, COST_GET } from './rate-limiter.js';
+import { spendCredits, creditsSpentLastMinute, COST_IMAGE, COST_ITEM, COST_GET } from './rate-limiter.js';
 
 export const METADATA_KEY = 'moodboardRange';
 
@@ -40,7 +40,8 @@ function userSettingsOf(settings) {
   return userSettings;
 }
 const DEBOUNCE_MS = 400;
-const ROW_CHECK_INTERVAL_MS = 4000;
+const POSITION_TOLERANCE = 1; // en dp : en dessous, on considère que rien n'a bougé
+const STORAGE_REFRESH_MS = 5000;
 const FRAME_FILL_COLOR = '#ffffff';
 // Cadre général du moodboard : il contient toutes les lignes, porte le nom
 // du moodboard, et permet de tout déplacer d'un coup.
@@ -77,9 +78,10 @@ const state = {
   containerToMoodboard: new Map(), // id du cadre général -> moodboardId
   moodboardsToUpgrade: new Set(), // moodboards à ranger une fois au démarrage
   moodboardsWithNewColumn: new Set(), // moodboards dont la colonne titre a changé de largeur
+  dirtyRecords: new Set(), // moodboards modifiés, à écrire à la fin du traitement
+  lastStorageRefresh: 0,
   selfCreatedIds: new Set(), // éléments créés par l'app (à ignorer dans items:create)
   previousSelection: [], // éléments sélectionnés juste avant
-  lastRowCheck: new Map(), // frameId -> heure de la dernière vérification
 };
 
 let stateListener = null;
@@ -215,7 +217,22 @@ function findRow(frameId) {
 async function saveRecord(record) {
   state.moodboards.set(record.id, record);
   await storage.saveMoodboard(record);
+  state.dirtyRecords.delete(record.id);
   notifyStateChanged();
+}
+
+// Modification d'un moodboard à écrire plus tard (une seule écriture à la
+// fin du traitement en cours, au lieu d'une par détail).
+function markDirty(record) {
+  state.dirtyRecords.add(record.id);
+}
+
+async function flushDirtyRecords() {
+  for (const moodboardId of [...state.dirtyRecords]) {
+    const record = state.moodboards.get(moodboardId);
+    state.dirtyRecords.delete(moodboardId);
+    if (record) await storage.saveMoodboard(record).catch((error) => debugLog('écriture en échec', error.message));
+  }
 }
 
 // --- Chargement au démarrage ----------------------------------------------------------
@@ -316,6 +333,7 @@ async function arrangeRow(frameId, options = {}) {
   await spendCredits(COST_GET);
   let children = await frame.getChildren();
   const widthBeforeRepair = frame.width;
+  const heightBeforeRepair = frame.height;
 
   // Images orphelines : quand on rétrécit une frame à la main, Miro détache
   // sans prévenir les images qui se retrouvent dehors. On les retrouve grâce
@@ -368,14 +386,20 @@ async function arrangeRow(frameId, options = {}) {
     title = await createRowText(frame, record, 'title', 'Sans titre', absoluteRect(frame, container));
     row.titleId = title.id;
     registerRow(record.id, row);
-    await storage.saveMoodboard(record);
+    markDirty(record);
   }
   let description = row.descriptionId ? children.find((child) => child.id === row.descriptionId) : null;
   if (row.descriptionId && !description) {
     // Description effacée par l'utilisateur : la ligne s'en passe.
     state.textToFrame.delete(row.descriptionId);
     row.descriptionId = null;
-    await storage.saveMoodboard(record);
+    markDirty(record);
+  }
+  // Nom de la catégorie, gardé pour le panneau (évite de relire les titres).
+  const rowName = plainText(title.content) || 'Sans titre';
+  if (row.name !== rowName) {
+    row.name = rowName;
+    markDirty(record);
   }
   const images = children.filter((child) => child.type === 'image');
   const imagesById = new Map(images.map((image) => [image.id, image]));
@@ -394,15 +418,21 @@ async function arrangeRow(frameId, options = {}) {
 
   // Donne aux textes la largeur demandée (Miro la réduit aussi quand on
   // modifie un texte) puis relit leur hauteur, que seul Miro sait calculer.
+  // Les textes lus avec les enfants de la frame ont déjà leur hauteur : on
+  // ne les relit que si on vient de changer leur largeur.
   async function measureTextsAt(width) {
+    let changed = false;
     for (const text of [title, description]) {
       if (text && Math.abs(text.width - width) >= 0.5) {
         text.width = width;
         await syncItem(text, COST_ITEM);
+        changed = true;
       }
     }
-    title = (await getItemOrNull(title.id)) || title;
-    if (description) description = (await getItemOrNull(description.id)) || description;
+    if (changed) {
+      title = (await getItemOrNull(title.id)) || title;
+      if (description) description = (await getItemOrNull(description.id)) || description;
+    }
     return textBlockHeight();
   }
 
@@ -466,7 +496,7 @@ async function arrangeRow(frameId, options = {}) {
   }
   if (row.requiredColumnWidth !== requiredWidth) {
     row.requiredColumnWidth = requiredWidth;
-    await storage.saveMoodboard(record);
+    markDirty(record);
   }
   const newColumnWidth = moodboardColumnWidth(
     settings.titleColumnWidth,
@@ -487,7 +517,7 @@ async function arrangeRow(frameId, options = {}) {
   const previousImageIds = (row.imageIds || []).join(',');
   if (order.join(',') !== previousImageIds) {
     row.imageIds = [...order];
-    await storage.saveMoodboard(record);
+    markDirty(record);
   }
 
   // 1. Agrandir d'abord la frame si besoin, pour que rien ne tombe dehors.
@@ -513,13 +543,20 @@ async function arrangeRow(frameId, options = {}) {
   const tasks = [];
   for (const placement of layout.placements) {
     const image = imagesById.get(placement.id);
-    const target = { centerX: placement.centerX, centerY: placement.centerY, width: placement.width };
+    // Positions et largeurs entières : Miro peut arrondir de son côté, et une
+    // différence d'une fraction de dp ne doit jamais redéplacer une image
+    // (chaque déplacement d'image coûte 500 crédits).
+    const target = {
+      centerX: Math.round(placement.centerX),
+      centerY: Math.round(placement.centerY),
+      width: Math.round(placement.width),
+    };
     const current = { centerX: image.x, centerY: image.y, width: image.width };
-    if (needsUpdate(current, target)) {
+    if (needsUpdate(current, target, POSITION_TOLERANCE)) {
       tasks.push(async () => {
-        if (Math.abs(image.width - placement.width) >= 0.5) image.width = placement.width;
-        image.x = placement.centerX;
-        image.y = placement.centerY;
+        if (Math.abs(image.width - target.width) >= POSITION_TOLERANCE) image.width = target.width;
+        image.x = target.centerX;
+        image.y = target.centerY;
         try {
           await syncItem(image, COST_IMAGE);
         } catch (error) {
@@ -539,10 +576,11 @@ async function arrangeRow(frameId, options = {}) {
   ];
   for (const [text, target] of textTargets) {
     if (!text) continue;
-    if (needsUpdate({ centerX: text.x, centerY: text.y }, { centerX: target.centerX, centerY: target.centerY })) {
+    const textTarget = { centerX: Math.round(target.centerX), centerY: Math.round(target.centerY) };
+    if (needsUpdate({ centerX: text.x, centerY: text.y }, textTarget, POSITION_TOLERANCE)) {
       tasks.push(async () => {
-        text.x = target.centerX;
-        text.y = target.centerY;
+        text.x = textTarget.centerX;
+        text.y = textTarget.centerY;
         await syncItem(text, COST_ITEM);
       });
     }
@@ -551,15 +589,33 @@ async function arrangeRow(frameId, options = {}) {
 
   // 3. Mettre la frame à sa taille finale. Son titre Miro reste vide : le
   // vrai titre est le texte à l'intérieur.
-  const finalFrame = await resizeFrameSafely(frameId, {
-    width: layout.rowWidth,
-    height: layout.rowHeight,
-    left,
-    top,
-    title: '',
-  });
-  rememberFrame(finalFrame || frame);
-  return finalFrame || frame;
+  // Place occupée par les enfants, telle qu'on vient de la ranger.
+  const childBounds = { top: Infinity, bottom: 0, left: Infinity, right: 0 };
+  const extendBounds = (centerX, centerY, width, height) => {
+    childBounds.top = Math.min(childBounds.top, centerY - height / 2);
+    childBounds.bottom = Math.max(childBounds.bottom, centerY + height / 2);
+    childBounds.left = Math.min(childBounds.left, centerX - width / 2);
+    childBounds.right = Math.max(childBounds.right, centerX + width / 2);
+  };
+  for (const placement of layout.placements) {
+    extendBounds(placement.centerX, placement.centerY, placement.width, placement.height);
+  }
+  extendBounds(layout.title.centerX, layout.title.centerY, columnWidth, title.height);
+  if (description) extendBounds(layout.description.centerX, layout.description.centerY, columnWidth, description.height);
+  const knownChildren = children.length === images.length + (description ? 2 : 1);
+
+  const finalFrame = await resizeFrameSafely(
+    frameId,
+    { width: layout.rowWidth, height: layout.rowHeight, left, top, title: '' },
+    frame,
+    knownChildren ? childBounds : null,
+  );
+  const result = finalFrame || frame;
+  rememberFrame(result);
+  // La ligne a-t-elle changé de taille ? (sinon inutile de réempiler)
+  result.sizeChanged =
+    Math.abs(widthBeforeRepair - layout.rowWidth) >= 0.5 || Math.abs(heightBeforeRepair - layout.rowHeight) >= 0.5;
+  return result;
 }
 
 // Rétrécit une frame sans que Miro refuse.
@@ -569,11 +625,18 @@ async function arrangeRow(frameId, options = {}) {
 // titre par le haut. On rétrécit par étapes : à chaque étape, la frame ne
 // perd pas plus de deux fois la marge libre au-dessus (et à gauche) de ses
 // enfants.
-async function resizeFrameSafely(frameId, target) {
-  let frame = null;
+//
+// knownFrame : la frame telle qu'on vient de la lire (évite une relecture).
+// childBounds : la place occupée par ses enfants { top, bottom, left, right },
+// relative au coin haut-gauche, quand on la connaît (on vient de les placer).
+// Sans cela, ou si Miro refuse quand même (un élément qui n'est pas à nous
+// dans la frame), on relit les enfants.
+async function resizeFrameSafely(frameId, target, knownFrame = null, childBounds = null) {
+  let frame = knownFrame || (await getItemOrNull(frameId));
+  if (!frame) return null;
+  let bounds = childBounds;
+  let rereadDone = false;
   for (let step = 0; step < 25; step += 1) {
-    frame = await getItemOrNull(frameId);
-    if (!frame) return null;
     const widthDone = Math.abs(frame.width - target.width) < 0.5;
     const heightDone = Math.abs(frame.height - target.height) < 0.5;
     const leftDone = Math.abs(frameLeft(frame) - target.left) < 0.5;
@@ -584,23 +647,27 @@ async function resizeFrameSafely(frameId, target) {
     let nextHeight = target.height;
     const shrinking = frame.width > target.width + 0.5 || frame.height > target.height + 0.5;
     if (shrinking) {
-      await spendCredits(COST_GET);
-      const children = await frame.getChildren();
-      let freeTop = frame.height;
-      let freeBottom = frame.height;
-      let freeLeft = frame.width;
-      let freeRight = frame.width;
-      for (const child of children) {
-        freeTop = Math.min(freeTop, child.y - child.height / 2);
-        freeBottom = Math.min(freeBottom, frame.height - (child.y + child.height / 2));
-        freeLeft = Math.min(freeLeft, child.x - child.width / 2);
-        freeRight = Math.min(freeRight, frame.width - (child.x + child.width / 2));
+      if (!bounds) {
+        await spendCredits(COST_GET);
+        const children = await frame.getChildren();
+        bounds = { top: frame.height, bottom: 0, left: frame.width, right: 0 };
+        for (const child of children) {
+          bounds.top = Math.min(bounds.top, child.y - child.height / 2);
+          bounds.bottom = Math.max(bounds.bottom, child.y + child.height / 2);
+          bounds.left = Math.min(bounds.left, child.x - child.width / 2);
+          bounds.right = Math.max(bounds.right, child.x + child.width / 2);
+        }
       }
+      const freeTop = bounds.top;
+      const freeBottom = frame.height - bounds.bottom;
+      const freeLeft = bounds.left;
+      const freeRight = frame.width - bounds.right;
       const maxHeightLoss = Math.max(2, 2 * Math.min(freeTop, freeBottom) - 2);
       const maxWidthLoss = Math.max(2, 2 * Math.min(freeLeft, freeRight) - 2);
       if (frame.height > target.height) nextHeight = Math.max(target.height, frame.height - maxHeightLoss);
       if (frame.width > target.width) nextWidth = Math.max(target.width, frame.width - maxWidthLoss);
     }
+    const previous = { width: frame.width, height: frame.height, x: frame.x, y: frame.y, title: frame.title };
     frame.width = nextWidth;
     frame.height = nextHeight;
     frame.x = target.left + nextWidth / 2;
@@ -609,6 +676,13 @@ async function resizeFrameSafely(frameId, target) {
     try {
       await syncItem(frame, COST_ITEM);
     } catch (error) {
+      if (!rereadDone) {
+        // La place des enfants n'était pas celle qu'on croyait : on relit.
+        rereadDone = true;
+        bounds = null;
+        frame = (await getItemOrNull(frameId)) || Object.assign(frame, previous);
+        continue;
+      }
       debugLog('frame non redimensionnée', frameId, error.message);
       return getItemOrNull(frameId);
     }
@@ -746,8 +820,8 @@ async function putRowBackInContainer(frame, container) {
 // Frames des lignes d'un moodboard, dans l'ordre enregistré, toutes dans le
 // cadre général. droppedCenterY donne, pour chaque ligne, la position
 // verticale où elle se trouvait avant d'être remise en place.
-async function getRowFrames(record, droppedCenterY = null) {
-  const container = await ensureContainer(record);
+async function getRowFrames(record, droppedCenterY = null, knownContainer = null) {
+  const container = knownContainer || (await ensureContainer(record));
   const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
   const result = [];
   for (const frame of frames) {
@@ -767,8 +841,8 @@ async function getRowFrames(record, droppedCenterY = null) {
 // ajuste le cadre à son contenu.
 async function restackMoodboard(record) {
   const settings = mergeSettings(record.settings);
-  const frames = await getRowFrames(record);
-  let container = await getContainer(record);
+  let container = await ensureContainer(record);
+  const frames = await getRowFrames(record, null, container);
   const framesById = new Map(frames.map((frame) => [frame.id, frame]));
   const orderedFrames = record.rows.map((row) => framesById.get(row.frameId)).filter(Boolean);
   const placedRows = stackRows({
@@ -795,13 +869,18 @@ async function restackMoodboard(record) {
   for (const frame of orderedFrames) rememberFrame(frame);
 
   if (container) {
-    await resizeFrameSafely(container.id, {
-      width: contentRight + CONTAINER_PADDING,
-      height: contentBottom + CONTAINER_PADDING,
-      left: frameLeft(container),
-      top: frameTop(container),
-      title: record.name,
-    });
+    await resizeFrameSafely(
+      container.id,
+      {
+        width: contentRight + CONTAINER_PADDING,
+        height: contentBottom + CONTAINER_PADDING,
+        left: frameLeft(container),
+        top: frameTop(container),
+        title: record.name,
+      },
+      container,
+      { top: CONTAINER_PADDING, left: CONTAINER_PADDING, bottom: contentBottom, right: contentRight },
+    );
   }
 }
 
@@ -891,6 +970,7 @@ async function moveImageIntoNearestRow(image, parentContainerId, freeContainerId
 // Un autre onglet (ou une autre personne) a pu modifier les moodboards :
 // on relit les enregistrements avant de traiter quoi que ce soit.
 async function refreshRecordsFromStorage() {
+  state.lastStorageRefresh = Date.now();
   const records = await storage.loadAllMoodboards();
   const knownIds = new Set(records.map((record) => record.id));
   for (const [moodboardId, record] of state.moodboards) {
@@ -921,8 +1001,10 @@ async function processPendingEvents() {
   if (!state.loaded) return;
   const events = pendingEvents;
   pendingEvents = [];
-  const onlyEmptySelections = events.every((event) => event.kind === 'selection' && event.items.length === 0);
-  if (!onlyEmptySelections) await refreshRecordsFromStorage();
+  const onlySelections = events.every((event) => event.kind === 'selection');
+  if (!onlySelections && Date.now() - state.lastStorageRefresh > STORAGE_REFRESH_MS) {
+    await refreshRecordsFromStorage();
+  }
 
   // Travail à faire, regroupé par ligne et par moodboard.
   const rowWork = new Map(); // frameId -> { inserts: [], newWidth, newLeft }
@@ -933,8 +1015,6 @@ async function processPendingEvents() {
 
   function workFor(frameId) {
     if (!rowWork.has(frameId)) rowWork.set(frameId, { inserts: [] });
-    const moodboardId = state.frameToMoodboard.get(frameId);
-    if (moodboardId) moodboardsToRestack.add(moodboardId);
     return rowWork.get(frameId);
   }
 
@@ -1069,16 +1149,9 @@ async function processPendingEvents() {
     for (const item of previousSelection || []) {
       if (state.textToFrame.has(item.id)) touchedFrames.add(state.textToFrame.get(item.id));
     }
-    for (const item of newSelection) {
-      const frameId = state.frameToMoodboard.has(item.id)
-        ? item.id
-        : state.imageToFrame.get(item.id) || state.textToFrame.get(item.id);
-      if (!frameId) continue;
-      const lastCheck = state.lastRowCheck.get(frameId) || 0;
-      if (Date.now() - lastCheck > ROW_CHECK_INTERVAL_MS) touchedFrames.add(frameId);
-    }
+    // (Plus de vérification à chaque sélection : trop coûteux en quota.
+    // Après un Ctrl+Z, « Tout ranger » remet tout en ordre.)
     for (const frameId of touchedFrames) {
-      state.lastRowCheck.set(frameId, Date.now());
       workFor(frameId);
     }
   }
@@ -1113,23 +1186,31 @@ async function processPendingEvents() {
   for (const [frameId, work] of rowWork) {
     const { record } = findRow(frameId);
     if (!record || !record.autoArrange) continue;
-    await arrangeRow(frameId, work);
+    const arranged = await arrangeRow(frameId, work);
+    if (arranged && arranged.sizeChanged) moodboardsToRestack.add(record.id);
   }
-  await followNewColumnWidths(new Set(rowWork.keys()));
+  const followed = await followNewColumnWidths(new Set(rowWork.keys()));
+  for (const moodboardId of followed) moodboardsToRestack.add(moodboardId);
   for (const moodboardId of moodboardsToRestack) {
     const record = state.moodboards.get(moodboardId);
     if (record && record.autoArrange) await restackMoodboard(record);
   }
-  if (rowWork.size > 0 || moodboardsToRestack.size > 0) notifyStateChanged();
+  await flushDirtyRecords();
+  if (rowWork.size > 0 || moodboardsToRestack.size > 0) {
+    notifyStateChanged();
+    debugLog(`crédits Miro dépensés sur la dernière minute : ${creditsSpentLastMinute()}`);
+  }
 }
 
 // Quand la colonne titre d'un moodboard change de largeur, toutes ses
 // lignes la suivent (pour que les images partent toutes du même bord).
 async function followNewColumnWidths(alreadyArranged = new Set()) {
+  const touched = new Set();
   for (let pass = 0; pass < 2 && state.moodboardsWithNewColumn.size > 0; pass += 1) {
     const moodboardIds = [...state.moodboardsWithNewColumn];
     state.moodboardsWithNewColumn.clear();
     for (const moodboardId of moodboardIds) {
+      touched.add(moodboardId);
       const record = state.moodboards.get(moodboardId);
       if (!record) continue;
       for (const row of record.rows) {
@@ -1138,6 +1219,7 @@ async function followNewColumnWidths(alreadyArranged = new Set()) {
       }
     }
   }
+  return touched;
 }
 
 async function clearCopiedMetadata(item) {
@@ -1266,6 +1348,8 @@ const commands = {
       title.content = titleHtml(name);
       await syncItem(title, COST_ITEM);
     }
+    row.name = name;
+    markDirty(record);
     await arrangeRow(frameId);
     await restackMoodboard(record);
     notifyStateChanged();
@@ -1438,12 +1522,19 @@ const commands = {
   async describeMoodboard({ moodboardId }) {
     const record = state.moodboards.get(moodboardId);
     if (!record) return null;
-    const titles = await getItemsByIds(record.rows.map((row) => row.titleId).filter(Boolean));
-    const nameById = new Map(titles.map((title) => [title.id, plainText(title.content)]));
+    // Les noms sont tenus à jour à chaque rangement ; on ne relit les titres
+    // que pour les lignes qui n'en ont pas encore.
+    const missing = record.rows.filter((row) => !row.name && row.titleId);
+    if (missing.length > 0) {
+      const titles = await getItemsByIds(missing.map((row) => row.titleId));
+      const nameById = new Map(titles.map((title) => [title.id, plainText(title.content)]));
+      for (const row of missing) row.name = nameById.get(row.titleId) || 'Sans titre';
+      markDirty(record);
+    }
     return {
       ...record,
       settings: mergeSettings(record.settings),
-      rows: record.rows.map((row) => ({ ...row, name: nameById.get(row.titleId) || 'Sans titre' })),
+      rows: record.rows.map((row) => ({ ...row, name: row.name || 'Sans titre' })),
     };
   },
 };
@@ -1451,8 +1542,13 @@ const commands = {
 export function executeCommand(name, args) {
   if (!commands[name]) return Promise.reject(new Error(`commande inconnue : ${name}`));
   return runExclusive(async () => {
-    await refreshRecordsFromStorage();
-    return commands[name](args || {});
+    // Les commandes de lecture du panneau n'ont pas besoin de tout relire.
+    if (name !== 'describeMoodboard' || Date.now() - state.lastStorageRefresh > STORAGE_REFRESH_MS) {
+      await refreshRecordsFromStorage();
+    }
+    const result = await commands[name](args || {});
+    await flushDirtyRecords();
+    return result;
   });
 }
 

@@ -8,7 +8,7 @@ export const COST_IMAGE = 500;
 export const COST_ITEM = 50;
 export const COST_GET = 500;
 
-const creditsPerMinute = 80000; // marge de sécurité sous les 100 000
+const creditsPerMinute = 92000; // petite marge de sécurité sous les 100 000
 const windowMs = 60000;
 const spentCredits = []; // [{ time, cost }]
 
@@ -33,4 +33,9 @@ export async function spendCredits(cost) {
     if (onThrottle) onThrottle(waitMs);
     await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
+}
+
+// Pour le journal : crédits dépensés sur la dernière minute.
+export function creditsSpentLastMinute() {
+  return creditsSpentInWindow(Date.now());
 }
