@@ -1502,6 +1502,10 @@ async function createRow(record, name, description) {
   return frame;
 }
 
+function stripHtml(html) {
+  return String(html).replace(/<[^>]*>/g, '').trim();
+}
+
 // Range une nouvelle ligne dans le cadre général. Miro peut refuser si la
 // nouvelle taille du cadre n'est pas encore prise en compte : on réessaie
 // deux fois, en relisant le cadre et en remettant la ligne bien dedans.
@@ -1521,6 +1525,22 @@ async function addRowToContainer(frame, container) {
         await rememberContainerOrigin(fresh);
         container = fresh;
       }
+    }
+  }
+  // Cadre rangé dans une autre frame : s'il en dépasse, Miro refuse d'y
+  // ranger quoi que ce soit dans la partie qui dépasse. On le dit clairement
+  // (l'app ne touche pas aux frames qui ne sont pas à elle).
+  const parent = container.parentId ? await getItemOrNull(container.parentId) : null;
+  if (parent && parent.type === 'frame') {
+    const overflows =
+      frameLeft(container) + container.width > parent.width + 0.5 ||
+      frameTop(container) + container.height > parent.height + 0.5;
+    if (overflows) {
+      const parentName = parent.title ? `« ${stripHtml(parent.title)} »` : 'qui le contient';
+      throw new Error(
+        `le moodboard est dans la frame ${parentName} et la nouvelle catégorie en dépasserait : ` +
+          'agrandis cette frame vers le bas, ou sors le moodboard de cette frame, puis réessaie',
+      );
     }
   }
   throw lastError;
