@@ -1565,6 +1565,15 @@ export function executeCommand(name, args) {
     if (name !== 'describeMoodboard' || Date.now() - state.lastStorageRefresh > STORAGE_REFRESH_MS) {
       await refreshRecordsFromStorage();
     }
+    // Moodboard créé dans un autre onglet ou par le panneau à l'instant :
+    // on relit le stockage avant de déclarer qu'il n'existe pas.
+    const moodboardId = args && args.moodboardId;
+    if (moodboardId && !state.moodboards.has(moodboardId)) {
+      await refreshRecordsFromStorage();
+      if (!state.moodboards.has(moodboardId) && name !== 'describeMoodboard') {
+        throw new Error('moodboard introuvable, rouvre le panneau');
+      }
+    }
     const result = await commands[name](args || {});
     await flushDirtyRecords();
     return result;
