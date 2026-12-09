@@ -26,7 +26,7 @@ Quand on sélectionne un élément d'un moodboard sur le board, le panneau passe
 
 ## installer l'app
 
-Il y a trois étapes : mettre les fichiers en ligne sur GitHub Pages, déclarer l'app dans Miro, puis l'installer sur l'équipe où sont tes vrais boards.
+Il y a trois étapes : mettre les fichiers en ligne sur GitHub Pages, déclarer l'app dans Miro, puis l'installer sur l'équipe où sont tes vrais boards. L'app est déjà en ligne sur https://corjn.github.io/moodboard-range/ (dépôt https://github.com/Corjn/moodboard-range), l'étape 1 ne sert que pour refaire une installation ailleurs.
 
 ### 1. mettre en ligne sur GitHub Pages
 
@@ -41,7 +41,7 @@ Une seule fois. Si l'app « Corjn's Moodboard » de développement existe déjà
 
 1. Dans Miro, avatar, Settings, onglet « Vos applications » (ou directement https://miro.com/app/settings/user-profile/apps), puis « + Create new app ». S'il n'y a pas encore d'équipe développeur, Miro propose d'en créer une (« Create a dev team »).
 2. Donner un nom, garder la Dev team, laisser décochée la case sur l'expiration du jeton, « Créer l'application ».
-3. Sur la page de l'app, « Edit in Manifest », coller le contenu de `manifest.yaml` en remplaçant `<compte>` par ton nom GitHub, puis Save. Les permissions demandées sont `boards:read` et `boards:write`, rien d'autre.
+3. Sur la page de l'app, « Edit in Manifest », coller le contenu de `manifest.yaml` puis Save. Les permissions demandées sont `boards:read` et `boards:write`, rien d'autre.
 4. « Edit in UI », puis « Install app and get OAuth token », choisir la Dev team, « Install & authorize ». Le jeton affiché ne sert pas (l'app n'utilise que le Web SDK), il ne faut pas le partager.
 
 ### 3. l'installer sur ta vraie équipe
