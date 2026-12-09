@@ -135,16 +135,29 @@ function frameTop(frame) {
   return frame.y - frame.height / 2;
 }
 
+// Un appel à Miro qui ne répond jamais ne doit pas bloquer tout le
+// rangement (constaté sur de gros boards) : au bout de 20 s, on abandonne
+// cet appel avec une erreur, et la file d'attente continue.
+const SDK_TIMEOUT_MS = 20000;
+function withSdkTimeout(promise, label) {
+  return Promise.race([
+    promise,
+    new Promise((resolve, reject) =>
+      setTimeout(() => reject(new Error(`Miro ne répond pas (${label})`)), SDK_TIMEOUT_MS),
+    ),
+  ]);
+}
+
 async function syncItem(item, cost) {
   await spendCredits(cost);
-  await item.sync();
+  await withSdkTimeout(item.sync(), 'sync');
 }
 
 async function getItemOrNull(itemId) {
   if (!itemId) return null;
   try {
     await spendCredits(COST_ITEM);
-    return await miro.board.getById(itemId);
+    return await withSdkTimeout(miro.board.getById(itemId), 'getById');
   } catch {
     return null;
   }
@@ -154,7 +167,7 @@ async function getItemsByIds(itemIds) {
   if (itemIds.length === 0) return [];
   await spendCredits(COST_GET);
   try {
-    return await miro.board.get({ id: itemIds });
+    return await withSdkTimeout(miro.board.get({ id: itemIds }), 'get');
   } catch {
     // Un des éléments n'existe plus : on les récupère un par un.
     const items = [];
@@ -258,7 +271,7 @@ export async function loadState() {
       const row = record.rows.find((candidate) => candidate.frameId === frame.id);
       for (const imageId of (row && row.imageIds) || []) state.imageToFrame.set(imageId, frame.id);
       await spendCredits(COST_GET);
-      const children = await frame.getChildren();
+      const children = await withSdkTimeout(frame.getChildren(), 'getChildren');
       for (const child of children) {
         if (child.type === 'image') {
           state.imageToFrame.set(child.id, frame.id);
@@ -293,7 +306,7 @@ async function createRowText(frame, record, role, content, rect) {
     record.rows.map((candidate) => candidate.requiredColumnWidth),
   );
   const isTitle = role === 'title';
-  const text = await miro.board.createText({
+  const text = await withSdkTimeout(miro.board.createText({
     content: isTitle ? titleHtml(content) : descriptionHtml(content),
     style: {
       color: isTitle ? TITLE_COLOR : DESCRIPTION_COLOR,
@@ -304,10 +317,10 @@ async function createRowText(frame, record, role, content, rect) {
     x: rect.left + settings.framePadding + columnWidth / 2,
     y: rect.top + settings.framePadding + (isTitle ? 40 : 120),
     width: columnWidth,
-  });
+  }), 'create');
   state.selfCreatedIds.add(text.id);
   await spendCredits(COST_ITEM);
-  await frame.add(text);
+  await withSdkTimeout(frame.add(text), 'add');
   await setManagedMetadata(text, { moodboardId: record.id, rowId: frame.id, role });
   return getItemOrNull(text.id);
 }
@@ -331,7 +344,7 @@ async function arrangeRow(frameId, options = {}) {
   }
   const container = await getContainer(record);
   await spendCredits(COST_GET);
-  let children = await frame.getChildren();
+  let children = await withSdkTimeout(frame.getChildren(), 'getChildren');
   const widthBeforeRepair = frame.width;
   const heightBeforeRepair = frame.height;
 
@@ -368,14 +381,14 @@ async function arrangeRow(frameId, options = {}) {
       for (const orphan of orphans) {
         try {
           await spendCredits(COST_ITEM);
-          await frame.add(orphan);
+          await withSdkTimeout(frame.add(orphan), 'add');
         } catch (error) {
           debugLog('orpheline non rattachée', orphan.id, error.message);
         }
       }
       debugLog(`${orphans.length} image(s) orpheline(s) rattachée(s)`);
       await spendCredits(COST_GET);
-      children = await frame.getChildren();
+      children = await withSdkTimeout(frame.getChildren(), 'getChildren');
     }
   }
 
@@ -649,7 +662,7 @@ async function resizeFrameSafely(frameId, target, knownFrame = null, childBounds
     if (shrinking) {
       if (!bounds) {
         await spendCredits(COST_GET);
-        const children = await frame.getChildren();
+        const children = await withSdkTimeout(frame.getChildren(), 'getChildren');
         bounds = { top: frame.height, bottom: 0, left: frame.width, right: 0 };
         for (const child of children) {
           bounds.top = Math.min(bounds.top, child.y - child.height / 2);
@@ -740,7 +753,7 @@ async function ensureContainer(record) {
       const parent = await getItemOrNull(frame.parentId);
       if (parent) {
         await spendCredits(COST_ITEM);
-        await parent.remove(frame);
+        await withSdkTimeout(parent.remove(frame), 'remove');
       }
       frame = (await getItemOrNull(row.frameId)) || frame;
     }
@@ -756,19 +769,19 @@ async function ensureContainer(record) {
   const bottom = frames.length > 0
     ? Math.max(...frames.map((frame) => frameTop(frame) + frame.height)) + CONTAINER_PADDING
     : top + 600;
-  const container = await miro.board.createFrame({
+  const container = await withSdkTimeout(miro.board.createFrame({
     title: record.name,
     style: { fillColor: CONTAINER_FILL_COLOR },
     x: left + (right - left) / 2,
     y: top + (bottom - top) / 2,
     width: right - left,
     height: bottom - top,
-  });
+  }), 'create');
   state.selfCreatedIds.add(container.id);
   for (const frame of frames) {
     try {
       await spendCredits(COST_ITEM);
-      await container.add(frame);
+      await withSdkTimeout(container.add(frame), 'add');
     } catch (error) {
       debugLog('ligne non placée dans le cadre général', frame.id, error.message);
     }
@@ -793,7 +806,7 @@ async function putRowBackInContainer(frame, container) {
       const parentRect = absoluteRect(parent, container);
       const absoluteCenterY = parentRect.top + current.y;
       await spendCredits(COST_ITEM);
-      await parent.remove(current);
+      await withSdkTimeout(parent.remove(current), 'remove');
       current = (await getItemOrNull(current.id)) || current;
       if (current.parentId === container.id) {
         return { frame: current, droppedCenterY: absoluteCenterY - frameTop(container) };
@@ -809,7 +822,7 @@ async function putRowBackInContainer(frame, container) {
   await syncItem(current, COST_ITEM);
   try {
     await spendCredits(COST_ITEM);
-    await container.add(current);
+    await withSdkTimeout(container.add(current), 'add');
     debugLog('ligne remise dans le cadre général', current.id);
   } catch (error) {
     debugLog('ligne impossible à remettre dans le cadre', current.id, error.message);
@@ -948,7 +961,7 @@ async function moveImageIntoNearestRow(image, parentContainerId, freeContainerId
     let current = image;
     if (parentContainerId) {
       await spendCredits(COST_ITEM);
-      await container.remove(current);
+      await withSdkTimeout(container.remove(current), 'remove');
       current = (await getItemOrNull(image.id)) || current;
     }
     // On pose l'image au milieu de la ligne (sur le board) pour pouvoir l'y ajouter.
@@ -959,7 +972,7 @@ async function moveImageIntoNearestRow(image, parentContainerId, freeContainerId
     current.y = rect.top + frame.height / 2;
     await syncItem(current, COST_IMAGE);
     await spendCredits(COST_ITEM);
-    await frame.add(current);
+    await withSdkTimeout(frame.add(current), 'add');
     return { frameId: frame.id, dropPoint };
   } catch (error) {
     debugLog('image non rangée dans la ligne la plus proche', image.id, error.message);
@@ -1269,20 +1282,20 @@ async function createRow(record, name, description) {
   await growContainerToFit(container, CONTAINER_PADDING + width, relativeTop + height);
   const absoluteLeft = frameLeft(container) + CONTAINER_PADDING;
   const absoluteTop = frameTop(container) + relativeTop;
-  const frame = await miro.board.createFrame({
+  const frame = await withSdkTimeout(miro.board.createFrame({
     title: '',
     style: { fillColor: FRAME_FILL_COLOR },
     x: absoluteLeft + width / 2,
     y: absoluteTop + height / 2,
     width,
     height,
-  });
+  }), 'create');
   state.selfCreatedIds.add(frame.id);
   const rect = { left: absoluteLeft, top: absoluteTop, width, height };
   const title = await createRowText(frame, record, 'title', name, rect);
   const descriptionText = description ? await createRowText(frame, record, 'description', description, rect) : null;
   await spendCredits(COST_ITEM);
-  await container.add(frame);
+  await withSdkTimeout(container.add(frame), 'add');
   const row = { frameId: frame.id, titleId: title.id, descriptionId: descriptionText ? descriptionText.id : null };
   record.rows.push(row);
   registerRow(record.id, row);
@@ -1310,14 +1323,14 @@ async function createEmptyMoodboard(name, wantedCenter) {
     autoArrange: true,
     rows: [],
   };
-  const container = await miro.board.createFrame({
+  const container = await withSdkTimeout(miro.board.createFrame({
     title: record.name,
     style: { fillColor: CONTAINER_FILL_COLOR },
     x: emptySpace.x,
     y: emptySpace.y - emptySpace.height / 2 + containerHeight / 2,
     width: containerWidth,
     height: containerHeight,
-  });
+  }), 'create');
   state.selfCreatedIds.add(container.id);
   record.containerId = container.id;
   state.containerToMoodboard.set(container.id, record.id);
@@ -1336,91 +1349,6 @@ const commands = {
     const finalContainer = await getContainer(record);
     if (finalContainer) await miro.board.viewport.zoomTo(finalContainer);
     return { moodboardId: record.id };
-  },
-
-  // Transforme une frame existante (un moodboard fait à la main) en
-  // moodboard de l'app. Chaque texte suivi d'images devient une catégorie,
-  // et ces images y sont rangées dans l'ordre de lecture. Les textes qui ne
-  // sont suivis d'aucune image (grand titre, intro) et les liens sont
-  // ignorés. Les images sont déplacées, rien n'est supprimé : l'ancienne
-  // frame garde ses textes.
-  async convertSelectedFrame() {
-    const selection = await miro.board.getSelection();
-    const source = selection.find(
-      (item) =>
-        item.type === 'frame' && !state.frameToMoodboard.has(item.id) && !state.containerToMoodboard.has(item.id),
-    );
-    if (!source) throw new Error("Sélectionne d'abord une frame (pas un moodboard de l'app)");
-    await spendCredits(COST_GET);
-    const children = await source.getChildren();
-    const images = children.filter((child) => child.type === 'image');
-    if (images.length === 0) throw new Error("Cette frame ne contient pas d'images");
-    const isLink = (text) => /<a[\s>]/i.test(text.content || '') || /https?:\/\//.test(plainText(text.content));
-    const texts = children
-      .filter((child) => child.type === 'text' && plainText(child.content) && !isLink(child))
-      .sort((first, second) => first.y - second.y);
-
-    // Un texte est un titre de catégorie si des images commencent sous lui
-    // avant le texte suivant.
-    const top = (item) => item.y - item.height / 2;
-    const categories = [];
-    texts.forEach((text, index) => {
-      const nextTop = index + 1 < texts.length ? top(texts[index + 1]) : Infinity;
-      const imagesBelow = images.filter((image) => top(image) >= top(text) && top(image) < nextTop);
-      if (imagesBelow.length > 0) categories.push({ name: plainText(text.content), images: imagesBelow });
-    });
-    const classified = new Set(categories.flatMap((category) => category.images.map((image) => image.id)));
-    const leftovers = images.filter((image) => !classified.has(image.id));
-    if (categories.length === 0) categories.push({ name: source.title || 'Images', images: [] });
-    categories[0].images.push(...leftovers);
-
-    // Le nouveau moodboard se place à droite de l'ancienne frame.
-    const record = await createEmptyMoodboard(source.title || 'Moodboard', {
-      x: source.x + source.width / 2 + DEFAULT_SETTINGS.defaultRowWidth / 2 + 400,
-      y: source.y,
-    });
-    let moved = 0;
-    for (const category of categories) {
-      const rowFrame = await createRow(record, category.name, null);
-      const container = await getContainer(record);
-      const row = await getItemOrNull(rowFrame.id);
-      const rect = absoluteRect(row, container);
-      const ordered = readingOrder(
-        category.images.map((image) => ({ id: image.id, centerX: image.x, centerY: image.y, height: image.height })),
-      );
-      const imagesById = new Map(category.images.map((image) => [image.id, image]));
-      const addedIds = [];
-      for (const imageId of ordered) {
-        try {
-          await spendCredits(COST_ITEM);
-          await source.remove(imagesById.get(imageId));
-          const image = await getItemOrNull(imageId);
-          if (!image) continue;
-          // On la pose au milieu de la catégorie (assez petite pour y tenir),
-          // le rangement la mettra ensuite à sa place.
-          const scale = Math.min(1, (row.width * 0.4) / image.width, (row.height * 0.6) / image.height);
-          if (scale < 1) image.width = Math.round(image.width * scale);
-          image.x = Math.round(rect.left + row.width / 2);
-          image.y = Math.round(rect.top + row.height / 2);
-          await syncItem(image, COST_IMAGE);
-          await spendCredits(COST_ITEM);
-          await row.add(image);
-          addedIds.push(imageId);
-          moved += 1;
-        } catch (error) {
-          debugLog('image non convertie', imageId, error.message);
-        }
-      }
-      await arrangeRow(rowFrame.id, { append: addedIds });
-      await followNewColumnWidths();
-      await restackMoodboard(record);
-    }
-    await followNewColumnWidths();
-    await restackMoodboard(record);
-    const finalContainer = await getContainer(record);
-    if (finalContainer) await miro.board.viewport.zoomTo(finalContainer);
-    debugLog(`conversion : ${categories.length} catégorie(s), ${moved} image(s)`);
-    return { moodboardId: record.id, categories: categories.length, images: moved };
   },
 
   async addCategory({ moodboardId }) {
@@ -1470,7 +1398,7 @@ const commands = {
       const rect = absoluteRect(frame, container);
       const moodboardRight = container ? frameLeft(container) + container.width : rect.left + rect.width;
       await spendCredits(COST_GET);
-      const children = await frame.getChildren();
+      const children = await withSdkTimeout(frame.getChildren(), 'getChildren');
       const ownTextIds = new Set([row.titleId, row.descriptionId]);
       let releaseY = rect.top;
       const releaseLeft = moodboardRight + 120;
@@ -1478,14 +1406,14 @@ const commands = {
         if (ownTextIds.has(child.id)) continue;
         // Tout ce qui n'est pas nos textes est détaché, jamais supprimé.
         await spendCredits(COST_ITEM);
-        await frame.remove(child);
+        await withSdkTimeout(frame.remove(child), 'remove');
         let freed = await getItemOrNull(child.id);
         if (freed && freed.parentId) {
           // Encore dans le cadre général : on la sort aussi.
           const parent = await getItemOrNull(freed.parentId);
           if (parent) {
             await spendCredits(COST_ITEM);
-            await parent.remove(freed);
+            await withSdkTimeout(parent.remove(freed), 'remove');
           }
           freed = await getItemOrNull(child.id);
         }
@@ -1563,12 +1491,12 @@ const commands = {
       try {
         await spendCredits(COST_IMAGE);
         const rect = absoluteRect(frame, await getContainer(record));
-        const image = await miro.board.createImage({
+        const image = await withSdkTimeout(miro.board.createImage({
           url,
           x: rect.left + frame.width - settings.framePadding - settings.imageHeight,
           y: rect.top + frame.height / 2,
           height: settings.imageHeight,
-        });
+        }), 'create');
         state.selfCreatedIds.add(image.id);
         // L'image doit tenir dans la frame pour y être ajoutée.
         if (image.width > frame.width - settings.framePadding * 2) {
@@ -1577,7 +1505,7 @@ const commands = {
           await syncItem(image, COST_IMAGE);
         }
         await spendCredits(COST_ITEM);
-        await frame.add(image);
+        await withSdkTimeout(frame.add(image), 'add');
         createdIds.push(image.id);
       } catch (error) {
         failedUrls.push(url);
