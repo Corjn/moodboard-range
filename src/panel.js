@@ -139,7 +139,7 @@ function renderDetail() {
         confirmTimer = setTimeout(() => {
           deleteButton.classList.remove('confirmer');
           deleteButton.textContent = '✕';
-        }, 3000);
+        }, 5000);
         return;
       }
       clearTimeout(confirmTimer);

@@ -216,7 +216,7 @@ export async function loadState() {
   for (const record of records) {
     record.settings = userSettingsOf(record.settings);
     state.moodboards.set(record.id, record);
-    const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+    const frames = await getRowFrames(record);
     const existingFrameIds = new Set(frames.map((frame) => frame.id));
     const rowCountBefore = record.rows.length;
     record.rows = record.rows.filter((row) => existingFrameIds.has(row.frameId));
@@ -530,10 +530,37 @@ async function resizeFrameSafely(frameId, target) {
   return frame;
 }
 
+// Frames des lignes d'un moodboard, dans l'ordre enregistré.
+// Si on lâche une ligne presque entièrement sur une autre, Miro l'emboîte
+// dedans : on la ressort, sinon ses coordonnées deviennent relatives à
+// l'autre frame et on ne peut plus la déplacer.
+async function getRowFrames(record) {
+  const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+  const result = [];
+  for (const frame of frames) {
+    if (frame.parentId) {
+      const parent = await getItemOrNull(frame.parentId);
+      if (parent && parent.type === 'frame') {
+        try {
+          await spendCredits(COST_ITEM);
+          await parent.remove(frame);
+          debugLog('ligne sortie de la frame où Miro l\'avait emboîtée', frame.id);
+        } catch (error) {
+          debugLog('ligne emboîtée impossible à sortir', frame.id, error.message);
+        }
+      }
+      result.push((await getItemOrNull(frame.id)) || frame);
+    } else {
+      result.push(frame);
+    }
+  }
+  return result;
+}
+
 // Empile les lignes du moodboard sous le point d'ancrage, dans l'ordre enregistré.
 async function restackMoodboard(record) {
   const settings = mergeSettings(record.settings);
-  const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+  const frames = await getRowFrames(record);
   const framesById = new Map(frames.map((frame) => [frame.id, frame]));
   const orderedFrames = record.rows.map((row) => framesById.get(row.frameId)).filter(Boolean);
   const placedRows = stackRows({
@@ -775,7 +802,7 @@ async function processPendingEvents() {
   for (const moodboardId of moodboardsMoved) {
     const record = state.moodboards.get(moodboardId);
     if (!record || !record.autoArrange) continue;
-    const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+    const frames = await getRowFrames(record);
     const previousFrames = record.rows
       .map((row) => ({ id: row.frameId, ...state.frameGeometry.get(row.frameId) }))
       .filter((frame) => frame.width !== undefined);
@@ -857,7 +884,7 @@ async function createRow(record, name, description) {
   let width = settings.defaultRowWidth;
   let top = record.anchor.top;
   if (record.rows.length > 0) {
-    const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+    const frames = await getRowFrames(record);
     if (frames.length > 0) {
       width = frames[frames.length - 1].width;
       top = Math.max(...frames.map((frame) => frameTop(frame) + frame.height)) + settings.rowGap;
@@ -1024,7 +1051,7 @@ const commands = {
 
   async alignWidths({ moodboardId }) {
     const record = state.moodboards.get(moodboardId);
-    const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+    const frames = await getRowFrames(record);
     const width = alignedRowWidth(frames.map((frame) => ({ width: frame.width })));
     return commands.arrangeAll({ moodboardId, newWidth: width });
   },
@@ -1068,7 +1095,7 @@ const commands = {
 
   async zoomToMoodboard({ moodboardId }) {
     const record = state.moodboards.get(moodboardId);
-    const frames = await getItemsByIds(record.rows.map((row) => row.frameId));
+    const frames = await getRowFrames(record);
     if (frames.length > 0) await miro.board.viewport.zoomTo(frames);
     return {};
   },
